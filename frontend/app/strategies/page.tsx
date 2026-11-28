@@ -9,6 +9,24 @@ import { useStrategies, useIndicatorLibrary } from "@/lib/hooks";
 
 const TIMEFRAMES = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"];
 
+const CONDITIONS = [">", "<", ">=", "<=", "==", "!="];
+
+type StrategyCondition = {
+  id: string;
+  indicator1: string;
+  condition: string;
+  indicator2: string;
+};
+
+type StrategyForm = {
+  name: string;
+  description: string;
+  conditions: StrategyCondition[];
+  stopLoss: number;
+  target: number;
+  timeframe: string;
+};
+
 
 export default function StrategiesPage() {
   const { strategies, isLoading, isError, error, mutate } = useStrategies();
@@ -16,7 +34,7 @@ export default function StrategiesPage() {
   const [showBuilder, setShowBuilder] = useState(false);
   const [editingStrategy, setEditingStrategy] = useState<any | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<StrategyForm>({
     name: "", description: "",
     conditions: [],
     stopLoss: 1.5, target: 3.0, timeframe: "15m",
@@ -123,9 +141,9 @@ export default function StrategiesPage() {
                     <div className="flex items-center justify-between mb-4"><h3 className="text-sm font-medium text-white flex items-center gap-2"><Layers className="w-4 h-4 text-neon-purple" />Entry Conditions</h3><button onClick={addCondition} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-neon-purple/10 border border-neon-purple/30 text-neon-purple rounded-lg"><Plus className="w-3 h-3" />Add Condition</button></div>
                     <div className="space-y-3">{form.conditions.map((condition: any) => (
                       <div key={condition.id} className="flex flex-col md:flex-row items-start md:items-center gap-3 p-3 rounded-lg bg-true-black border border-glow-border/50">
-                        <select value={condition.indicator1} onChange={(e) => updateCondition(condition.id, "indicator1", e.target.value)} className="flex-1 min-w-[140px] pl-3 py-2 bg-true-black border border-glow-border rounded-lg text-white text-sm">{INDICATORS.map((ind) => (<option key={ind} value={ind}>{ind}</option>))}</select>
-                        <select value={condition.condition} onChange={(e) => updateCondition(condition.id, "condition", e.target.value)} className="flex-1 min-w-[140px] pl-3 py-2 bg-true-black border border-glow-border rounded-lg text-white text-sm">{CONDITIONS.map((c) => (<option key={c} value={c}>{c}</option>))}</select>
-                        <select value={condition.indicator2} onChange={(e) => updateCondition(condition.id, "indicator2", e.target.value)} className="flex-1 min-w-[140px] pl-3 py-2 bg-true-black border border-glow-border rounded-lg text-white text-sm">{INDICATORS.map((ind) => (<option key={ind} value={ind}>{ind}</option>))}{["50", "30", "70", "20", "80"].map((v) => (<option key={v} value={v}>{v}</option>))}</select>
+                        <select value={condition.indicator1} onChange={(e) => updateCondition(condition.id, "indicator1", e.target.value)} className="flex-1 min-w-[140px] pl-3 py-2 bg-true-black border border-glow-border rounded-lg text-white text-sm">{indicatorOptions.map((ind: any) => (<option key={ind.id} value={ind.id}>{ind.name}</option>))}</select>
+                        <select value={condition.condition} onChange={(e) => updateCondition(condition.id, "condition", e.target.value)} className="flex-1 min-w-[140px] pl-3 py-2 bg-true-black border border-glow-border rounded-lg text-white text-sm">{CONDITIONS.map((c: string) => (<option key={c} value={c}>{c}</option>))}</select>
+                        <select value={condition.indicator2} onChange={(e) => updateCondition(condition.id, "indicator2", e.target.value)} className="flex-1 min-w-[140px] pl-3 py-2 bg-true-black border border-glow-border rounded-lg text-white text-sm">{indicatorOptions.map((ind: any) => (<option key={ind.id} value={ind.id}>{ind.name}</option>))}{["50", "30", "70", "20", "80"].map((v) => (<option key={v} value={v}>{v}</option>))}</select>
                         {form.conditions.length > 1 && (<button onClick={() => removeCondition(condition.id)} className="p-2 rounded-lg bg-neon-red/10 border border-neon-red/30 text-neon-red"><Trash2 className="w-4 h-4" /></button>)}
                       </div>
                     ))}</div>

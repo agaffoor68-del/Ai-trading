@@ -54,12 +54,12 @@ function signalTone(signal: string): { text: string; bg: string } {
 
 function getFilterOptions(signals: any[]): {
   symbols: string[];
-  signals: string[];
+  signalTypes: string[];
   regimes: string[];
 } {
-  const symbols = [...new Set(signals.map((s: any) => s.symbol).filter(Boolean))];
-  const signalTypes = [...new Set(signals.map((s: any) => s.signal))];
-  const regimes = [...new Set(signals.map((s: any) => s.regime).filter(Boolean))];
+  const symbols = Array.from(new Set(signals.map((s: any) => s.symbol).filter(Boolean)));
+  const signalTypes = Array.from(new Set(signals.map((s: any) => s.signal)));
+  const regimes = Array.from(new Set(signals.map((s: any) => s.regime).filter(Boolean)));
   return { symbols, signalTypes, regimes };
 }
 
@@ -142,7 +142,7 @@ export default function AISignalsPage() {
                     className="w-full bg-true-black border border-glow-border rounded-lg p-2 text-white outline-none"
                   >
                     <option value="">All signal types</option>
-                    {signalTypes.map((sig) => (
+                    {signalTypes.map((sig: string) => (
                       <option key={sig} value={sig}>
                         {sig}
                       </option>
@@ -216,6 +216,7 @@ export default function AISignalsPage() {
                 </p>
               </div>
             ) : (
+              <>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredSignals.map((signal: any, index: number) => {
                   const tone = signalTone(signal.signal);
@@ -250,6 +251,7 @@ export default function AISignalsPage() {
                           </p>
                         </div>
                       ) : (
+                      <>
                       {/* Enhanced signal detail panel */}
                       <dl className="space-y-2.5 text-sm">
                         <div className="flex items-center justify-between">
@@ -324,11 +326,12 @@ export default function AISignalsPage() {
 
                         {/* Signal reason */}
                         {signal.reason && (
-                          <div className="mt-2 text-xs text-text-secondary line-clamp-3" style={{ "max-height": "60px" }}>
+                          <div className="mt-2 text-xs text-text-secondary line-clamp-3" style={{ maxHeight: "60px" }}>
                             <strong>Why:</strong> {signal.reason.substring(0, 120)}${signal.reason.length > 120 ? "..." : ""}
                           </div>
                         )}
                       </dl>
+                      </>
                       )}
 
                       <p className="mt-3 flex items-center gap-1 text-[11px] text-text-muted">
@@ -341,14 +344,15 @@ export default function AISignalsPage() {
                   );
                 })}
               </div>
-            )}
 
-            <p className="mt-6 text-xs text-text-muted">
-              Signals are calculated from real Fyers candle history (RSI 14, EMA 9/21) on the 15-minute
-              timeframe, not from the day&apos;s price change. When history is unavailable the symbol is
-              marked NO DATA rather than given a fabricated value. Treat confidence as a rough score, not
-              a calibrated probability.
-            </p>
+              <p className="mt-6 text-xs text-text-muted">
+                Signals are calculated from real Fyers candle history (RSI 14, EMA 9/21) on the 15-minute
+                timeframe, not from the day&apos;s price change. When history is unavailable the symbol is
+                marked NO DATA rather than given a fabricated value. Treat confidence as a rough score, not
+                a calibrated probability.
+              </p>
+              </>
+            )
           )}
         </main>
       </div>

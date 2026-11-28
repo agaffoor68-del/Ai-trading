@@ -180,6 +180,74 @@ export default function SettingsPage() {
   );
 }
 
+function SettingGroup({ title, items }: { title: string; items: React.ReactNode }) {
+  return (
+    <div className="glass rounded-xl border border-glow-border p-4 bg-card-bg/30">
+      <h4 className="text-sm font-semibold text-white mb-3">{title}</h4>
+      <div className="space-y-3">{items}</div>
+    </div>
+  );
+}
+
+function SettingItem({
+  label,
+  type = "input",
+  options,
+  defaultValue,
+  defaultChecked,
+  placeholder,
+}: {
+  label: string;
+  type?: "input" | "select" | "toggle";
+  options?: string[];
+  defaultValue?: string;
+  defaultChecked?: boolean;
+  placeholder?: string;
+}) {
+  if (type === "toggle") {
+    return (
+      <label className="flex items-center justify-between gap-3 text-sm text-text-secondary">
+        <span>{label}</span>
+        <input
+          type="checkbox"
+          defaultChecked={defaultChecked}
+          className="h-4 w-4 accent-neon-cyan cursor-pointer"
+        />
+      </label>
+    );
+  }
+
+  if (type === "select") {
+    return (
+      <label className="flex items-center justify-between gap-3 text-sm text-text-secondary">
+        <span>{label}</span>
+        <select
+          defaultValue={defaultValue}
+          className="bg-true-black border border-glow-border rounded-lg px-2 py-1.5 text-white text-sm outline-none focus:border-neon-cyan"
+        >
+          {(options || []).map((opt) => (
+            <option key={opt} value={opt}>
+              {opt}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+
+  return (
+    <label className="flex flex-col gap-1 text-sm text-text-secondary">
+      <span>{label}</span>
+      <input
+        type="text"
+        defaultValue={defaultValue}
+        placeholder={placeholder}
+        className="w-full bg-true-black border border-glow-border rounded-lg px-3 py-2 text-white text-sm outline-none focus:border-neon-cyan"
+      />
+    </label>
+  );
+}
+
 function GeneralSettingsTab() {
   return (
     <div className="space-y-6">

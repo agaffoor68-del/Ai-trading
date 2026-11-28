@@ -107,26 +107,26 @@ export function BrainAnimation({
         
         {/* Neuron nodes with pulse animation */}
         <g fill="rgba(0, 255, 255, 0.8)" opacity={0.8}>
-          <circle cx={100} cy={90} r={3} class="neuron-node" />
-          <circle cx={140} cy={110} r={3} class="neuron-node" />
-          <circle cx={60} cy={110} r={3} class="neuron-node" />
-          <circle cx={220} cy={190} r={3} class="neuron-node" />
-          <circle cx={260} cy={170} r={3} class="neuron-node" />
-          <circle cx={180} cy={150} r={3} class="neuron-node" />
-          <circle cx={300} cy={90} r={3} class="neuron-node" />
-          <circle cx={340} cy={50} r={3} class="neuron-node" />
+          <circle cx={100} cy={90} r={3} className="neuron-node" />
+          <circle cx={140} cy={110} r={3} className="neuron-node" />
+          <circle cx={60} cy={110} r={3} className="neuron-node" />
+          <circle cx={220} cy={190} r={3} className="neuron-node" />
+          <circle cx={260} cy={170} r={3} className="neuron-node" />
+          <circle cx={180} cy={150} r={3} className="neuron-node" />
+          <circle cx={300} cy={90} r={3} className="neuron-node" />
+          <circle cx={340} cy={50} r={3} className="neuron-node" />
         </g>
         
         {/* Glowing connections */}
         <g fill="none" stroke="rgba(0, 255, 255, 0.4)" strokeWidth={2} opacity={0.5}>
-          <circle cx={100} cy={90} r={8} class="glow-connection" />
-          <circle cx={140} cy={110} r={8} class="glow-connection" />
-          <circle cx={60} cy={110} r={8} class="glow-connection" />
-          <circle cx={220} cy={190} r={8} class="glow-connection" />
-          <circle cx={260} cy={170} r={8} class="glow-connection" />
-          <circle cx={180} cy={150} r={8} class="glow-connection" />
-          <circle cx={300} cy={90} r={8} class="glow-connection" />
-          <circle cx={340} cy={50} r={8} class="glow-connection" />
+          <circle cx={100} cy={90} r={8} className="glow-connection" />
+          <circle cx={140} cy={110} r={8} className="glow-connection" />
+          <circle cx={60} cy={110} r={8} className="glow-connection" />
+          <circle cx={220} cy={190} r={8} className="glow-connection" />
+          <circle cx={260} cy={170} r={8} className="glow-connection" />
+          <circle cx={180} cy={150} r={8} className="glow-connection" />
+          <circle cx={300} cy={90} r={8} className="glow-connection" />
+          <circle cx={340} cy={50} r={8} className="glow-connection" />
         </g>
         
         {/* Electrical wave arcs */}
@@ -151,12 +151,12 @@ export function BrainAnimation({
         
         {/* Synaptic activity markers */}
         <g fill="rgba(255, 255, 0, 0.9)">
-          <circle cx={100} cy={90} r={2} class="synaptic-activity" />
-          <circle cx={140} cy={110} r={2} class="synaptic-activity" />
-          <circle cx={60} cy={110} r={2} class="synaptic-activity" />
-          <circle cx={180} cy={150} r={2} class="synaptic-activity" />
-          <circle cx={220} cy={190} r={2} class="synaptic-activity" />
-          <circle cx={260} cy={170} r={2} class="synaptic-activity" />
+          <circle cx={100} cy={90} r={2} className="synaptic-activity" />
+          <circle cx={140} cy={110} r={2} className="synaptic-activity" />
+          <circle cx={60} cy={110} r={2} className="synaptic-activity" />
+          <circle cx={180} cy={150} r={2} className="synaptic-activity" />
+          <circle cx={220} cy={190} r={2} className="synaptic-activity" />
+          <circle cx={260} cy={170} r={2} className="synaptic-activity" />
         </g>
       </svg>
       

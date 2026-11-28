@@ -45,7 +45,12 @@ const VIRTUAL_BALANCE_INITIAL = 1000000;
 const DEFAULT_LOT_SIZE = 25; // Fallback lot size
 
 export default function PaperTradingPage() {
-  const { isFyersConnected, isFyersNotConnected } = useFyersStatus();
+  const { status } = useFyersStatus();
+  const fyers = status?.fyers ?? status;
+  const isFyersConnected: boolean = fyers?.connected === true && fyers?.valid !== false;
+  const [side, setSide] = useState<"BUY" | "SELL">("BUY");
+  const [type, setType] = useState<"CE" | "PE">("CE");
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [virtualBalance, setVirtualBalance] = useState(VIRTUAL_BALANCE_INITIAL);
   const [trades, setTrades] = useState<PaperTrade[]>([]);
   const [watchlist, setWatchlist] = useState<string[]>(["NIFTY", "BANKNIFTY"]);
@@ -91,8 +96,9 @@ export default function PaperTradingPage() {
       // Process real-time quotes for active trades
       const updatedTrades = trades.map(trade => {
         const quote = results.find((r: any) => r.symbol.includes(trade.symbol.split(' ')[0]));
-        if (quote && quote.quotes) {
-          const ltp = Number(quote.quotes[trade.symbol]?.ltp || 0);
+        if (quote && typeof quote === "object") {
+          const q: any = (quote as any).quotes ?? {};
+          const ltp = Number(q[trade.symbol]?.ltp || 0);
           return {
             ...trade,
             // Could update entry/exit based on live data if needed
@@ -105,6 +111,58 @@ export default function PaperTradingPage() {
       console.warn("Paper trade quote update error:", err);
     });
   }, [isFyersConnected, watchlist]);
+
+  // Place a simulated paper order using the live quote when available
+  const handleSubmit = async () => {
+    if (isSubmitting) return;
+    const symbol = watchlist[0] || "NIFTY";
+    const qty = DEFAULT_LOT_SIZE;
+    setIsSubmitting(true);
+    try {
+      let entryPrice = 0;
+      if (isFyersConnected) {
+        try {
+          const quotes: any = await api.getMarketQuotes([symbol]);
+          const quote = quotes?.[symbol];
+          entryPrice = Number(quote?.ltp || 0);
+        } catch {
+          entryPrice = 0;
+        }
+      }
+      if (!entryPrice) {
+        // Simulated fallback price when no live quote is available
+        entryPrice = Math.round((100 + Math.random() * 150) * 100) / 100;
+      }
+
+      const cost = entryPrice * qty;
+      if (side === "BUY" && cost > virtualBalance) {
+        setError("Insufficient virtual balance for this order.");
+        return;
+      }
+
+      const trade: PaperTrade = {
+        id: Date.now().toString(),
+        symbol,
+        type,
+        side,
+        entry: entryPrice,
+        exit: null,
+        qty,
+        pnl: null,
+        status: "OPEN",
+        timestamp: new Date().toISOString(),
+      };
+
+      setTrades((prev) => [trade, ...prev]);
+      setVirtualBalance((prev) => (side === "BUY" ? prev - cost : prev + cost));
+      setError(null);
+    } catch (err) {
+      console.error("Paper order failed:", err);
+      setError("Failed to place paper order.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   const handleReset = () => {
     setTrades([]);
@@ -459,7 +517,7 @@ export default function PaperTradingPage() {
                 </>
               ) : (
                 <>
-                  <Radio className="w-5 h-5" strokeWidth={2.5} />
+                  <FlaskConical className="w-5 h-5" strokeWidth={2.5} />
                   {isFyersConnected ? "Execute Paper Order" : "Place Paper Order"}
                 </>
               )}
@@ -479,6 +537,3 @@ interface PaperTradeForm {
   price: number;
 }
 
-const [side, setSide] = useState<"BUY" | "SELL">("BUY");
-const [type, setType] = useState<"CE" | "PE">("CE");
-const [isSubmitting, setIsSubmitting] = useState(false);
