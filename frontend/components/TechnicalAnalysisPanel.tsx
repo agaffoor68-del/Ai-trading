@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { useCandles } from "@/lib/hooks";
 import { useAISignals } from "@/lib/hooks";
 import { LineChart, XAxis, YAxis, Tooltip, Legend, CartesianGrid, BrushX } from "react-chartjs-2";
-import { useStore } from "@/lib/store";
 
 // Technical Analysis Panel with real indicators from backend
 // Displays: RSI, MACD, EMA, SMA, VWAP, Bollinger Bands, Supertrend, Support/Resistance, Volume
@@ -18,7 +17,6 @@ interface IndicatorValue {
 export function TechnicalAnalysisPanel() {
   const { signals, isLoading, isError, error } = useAISignals(["NIFTY", "BANKNIFTY"]);
   const { candles, isLoading: candlesLoading, isError: candlesError } = useCandles("NIFTY 50", "5m", 10);
-  const { data: marketData, isLoading: marketLoading } = useStore();
 
   // Calculate indicators from candle data
   useEffect(() => {

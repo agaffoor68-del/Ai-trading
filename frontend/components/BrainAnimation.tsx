@@ -186,7 +186,7 @@ export function BrainAnimation({
     });
     
     const synapticConnections = new THREE.Line(synapseGeometry, synapseMaterial);
-    scene.add(synaptic connections);
+    scene.add(synapticConnections);
 
     // ============= ELECTRICAL PULSE SYSTEMS =============
 
