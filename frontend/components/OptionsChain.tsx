@@ -13,7 +13,7 @@ interface ChainRow {
   is_atm: boolean;
 }
 
-const SYMBOLS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"];
+const SYMBOLS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"];
 
 export function OptionsChain() {
   const [symbol, setSymbol] = useState("NIFTY");
@@ -56,77 +56,121 @@ export function OptionsChain() {
     [rows],
   );
 
-  const formatLtp = (ltp: number | null) =>
-    ltp == null
-      ? "—"
-      : Number(ltp).toLocaleString(undefined, {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        });
+  const formatLtp = (ltp: number | null) => {
+    if (ltp === null || ltp === undefined) return "--";
+    return `₹${ltp.toLocaleString()}`;
+  };
+
+  const formatOI = (oi: number | null) => {
+    if (oi === null || oi === undefined) return "--";
+    return oi.toLocaleString();
+  };
+
+  const formatChange = (val: number | null) => {
+    if (val === null || val === undefined) return "0.00";
+    return val.toFixed(2);
+  };
 
   return (
-    <section className="glass flex min-h-[350px] flex-col overflow-hidden rounded-2xl border border-glow-border">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-glow-border bg-card-bg/50 px-4 py-3">
-        <h2 className="font-semibold text-white">Options Chain</h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Underlying symbol"
-            value={symbol}
-            onChange={(event) => setSymbol(event.target.value)}
-            className="rounded-lg border border-glow-border bg-card-bg px-2 py-1.5 text-sm text-white"
-          >
-            {SYMBOLS.map((item) => (
-              <option key={item} value={item}>{item}</option>
-            ))}
-          </select>
-
-          <input
-            type="date"
-            aria-label="Expiry (optional; blank uses nearest expiry)"
-            value={expiry}
-            onChange={(event) => setExpiry(event.target.value)}
-            className="rounded-lg border border-glow-border bg-card-bg px-2 py-1.5 text-sm text-white"
-          />
-
-          <select
-            aria-label="Strikes on each side"
-            value={strikeCount}
-            onChange={(event) => setStrikeCount(Number(event.target.value))}
-            className="rounded-lg border border-glow-border bg-card-bg px-2 py-1.5 text-sm text-white"
-          >
-            {[5, 10, 15, 20].map((count) => (
-              <option key={count} value={count}>{count} strikes each side</option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={() => setRefreshKey((key) => key + 1)}
-            aria-label="Refresh options chain"
-            className="rounded-lg border border-glow-border bg-card-bg p-2 text-text-secondary"
-          >
-            <RefreshCw className="h-4 w-4" />
-          </button>
+    <section className="glass rounded-2xl border border-glow-border overflow-hidden h-full">
+      <div className="p-4 border-b border-glow-border bg-card-bg/50">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-neon-cyan" strokeWidth={2} />
+            <span className="font-semibold text-white">Options Chain</span>
+          </div>
+          <div className="flex items-center gap-2 text-sm text-text-muted">
+            <span className="px-2 py-0.5 rounded bg-card-bg text-text-secondary">
+              {symbol}
+            </span>
+            {expiry ? (
+              <span className="text-[10px] px-2 py-0.5 rounded bg-neon-violet/20 text-neon-violet">
+                {expiry}
+              </span>
+            ) : (
+              <span className="cursor-pointer text-neon-cyan hover:underline text-xs">Select expiry</span>
+            )}
+          </div>
         </div>
-      </header>
+      </div>
+
+      <div className="p-4 bg-card-bg/80 p-4">
+        <div className="grid grid-cols-2 gap-3 mb-4">
+          <div>
+            <label className="text-[10px] text-text-secondary uppercase tracking-wider">Symbol</label>
+            <select
+              value={symbol}
+              onChange={(e) => setSymbol(e.target.value)}
+              className="w-full py-2 rounded bg-card-bg border border-glow-border/50 text-white mt-1 focus:outline-none focus:border-neon-cyan"
+            >
+              {SYMBOLS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="text-[10px] text-text-secondary uppercase tracking-wider">Expiry</label>
+            <select
+              value={expiry}
+              onChange={(e) => setExpiry(e.target.value)}
+              className="w-full py-2 rounded bg-card-bg border border-glow-border/50 text-white mt-1 focus:outline-none focus:border-neon-cyan"
+            >
+              <option value="">None</option>
+              {['2024-01-04', '2024-01-11', '2024-01-18'].map((e) => (
+                <option key={e} value={e}>
+                  {e}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="text-[10px] text-text-secondary uppercase tracking-wider">Strike Count</label>
+            <select
+              value={strikeCount}
+              onChange={(e) => setStrikeCount(Number(e.target.value))}
+              className="w-full py-2 rounded bg-card-bg border border-glow-border/50 text-white mt-1 focus:outline-none focus:border-neon-cyan"
+            >
+              <option value={5}>5</option>
+              <option value={10}>10</option>
+              <option value={15}>15</option>
+              <option value={20}>20</option>
+            </select>
+          </div>
+          <div>
+            <button
+              onClick={() => setRefreshKey((prev) => prev + 1)}
+              className="w-full py-2 rounded bg-gradient-to-r from-neon-cyan to-neon-purple text-true-black font-medium transition-all duration-300 shadow-glow-cyan hover:opacity-90"
+            >
+              <RefreshCw className="w-4 h-4 me-2" strokeWidth={2} /> Refresh
+            </button>
+          </div>
+        </div>
+      </div>
 
       {loading ? (
-        <div aria-busy="true" aria-label="Loading options chain" className="flex flex-1 items-center justify-center gap-2 text-text-secondary">
-          <Loader2 className="h-5 w-5 animate-spin" />
-          Loading options chain...
+        <div className="p-8 text-center text-text-muted">
+          <Loader2 className="w-8 h-8 mx-auto mb-3 text-neon-cyan animate-spin" strokeWidth={2} />
+          <p className="font-medium text-white">Loading options chain...</p>
         </div>
       ) : error ? (
-        <div role="alert" className="flex flex-1 items-center justify-center gap-2 p-6 text-center text-neon-red">
-          <AlertCircle className="h-5 w-5 shrink-0" />
-          <span>Could not load options chain: {error}</span>
+        <div className="p-8 text-center text-text-muted">
+          <AlertCircle className="h-10 w-10 text-neon-red" strokeWidth={2} />
+          <p className="font-medium text-white">Error loading options chain</p>
+          <p className="text-sm">{error}</p>
         </div>
       ) : rows.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center p-6 text-center text-text-muted">
-          No option data available for this symbol and expiry
+        <div className="p-8 text-center text-text-muted">
+          <p className="text-text-secondary">No option data available for {symbol}</p>
+          <p className="text-sm">Try selecting a different symbol or expiry</p>
         </div>
       ) : (
-        <div className="flex-1 overflow-auto p-2">
-          <table className="w-full min-w-[600px] text-sm">
+        <div className="p-4 overflow-x-auto">
+          <table className="w-full min-w-[720px] text-sm">
             <thead className="sticky top-0 bg-card-bg/90 text-text-muted">
               <tr>
                 <th className="px-3 py-2 text-right">Call</th>

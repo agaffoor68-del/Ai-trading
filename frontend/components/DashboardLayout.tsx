@@ -11,6 +11,9 @@ import { OptionsChain } from "./OptionsChain";
 import { AISignalCard } from "./AISignalCard";
 import { OrderTicket } from "./OrderTicket";
 import { BrainAnimation } from "./BrainAnimation";
+import { TechnicalAnalysisPanel } from "./TechnicalAnalysisPanel";
+import { AINewsIntelligence } from "./AINewsIntelligence";
+import { AILearningCenter } from "./AILearningCenter";
 import { DashboardErrorBoundary } from "./DashboardErrorBoundary";
 
 function MainChart() {
@@ -23,7 +26,7 @@ export function DashboardLayout() {
     <DashboardErrorBoundary>
       <SymbolProvider>
       <SidebarProvider>
-      <div className="min-h-screen bg-true-black text-white">
+      <div className="min-h-screen bg-[--background] text-[--foreground]">
       {/* Sidebar */}
       <Sidebar />
       
@@ -37,29 +40,47 @@ export function DashboardLayout() {
           {/* Hero Banner */}
           <HeroBanner />
           
-          {/* Row 2: 3 Column Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
-            {/* Column 1: Market Watch */}
-            <div className="lg:col-span-1">
+          {/* Row: responsive grid */}
+          <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            {/* Column 1: Market Watch (full width on mobile, spans 4 cols on desktop) */}
+            <div className="lg:col-span-4 card glass panel">
               <MarketWatch />
             </div>
             
-            {/* Column 2: Chart + Options Chain */}
-            <div className="lg:col-span-1 space-y-4">
+            {/* Column 2: Chart (spans 6 cols on desktop, full width on mobile) */}
+            <div className="lg:col-span-8 card glass panel">
               <MainChart />
-              <OptionsChain />
             </div>
             
-            {/* Column 3: AI Signal + Order Ticket + Brain Animation */}
-            <div className="lg:col-span-1 space-y-4">
-              <AISignalCard />
-              <OrderTicket />
-              <BrainAnimation 
-                className="glass rounded-2xl border border-glow-border p-4 bg-card-bg/50"
-                aiActive={true}
-                speed={1}
-              />
+            {/* Column 3: AI Signal + Technical Analysis + News + Learning + Order Ticket + Brain Animation (spans 12 cols on desktop, full width on mobile) */}
+            <div className="lg:col-span-12 card glass panel space-y-4">
+              <div className="flex flex-col lg:flex-row gap-4">
+                <div className="lg:w-1/6 space-y-4">
+                  <AISignalCard />
+                </div>
+                <div className="lg:w-1/6 space-y-4">
+                  <TechnicalAnalysisPanel />
+                </div>
+                <div className="lg:w-1/6 space-y-4">
+                  <AINewsIntelligence />
+                </div>
+                <div className="lg:w-1/6 space-y-4">
+                  <AILearningCenter />
+                </div>
+                <div className="lg:w-1/6 space-y-4">
+                  <OrderTicket />
+                </div>
+                <div className="lg:w-1/6 space-y-4">
+                  <BrainAnimation 
+                    className="glass rounded-2xl border border-glow-border p-4 bg-card-bg/50"
+                    aiActive={true}
+                    speed={1}
+                  />
+                </div>
+              </div>
             </div>
+            
           </div>
         </main>
       </div>
