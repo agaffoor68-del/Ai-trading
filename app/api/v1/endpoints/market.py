@@ -1039,10 +1039,11 @@ async def get_ai_signals(
         )
         from app.services.brain.multi_timeframe import (
             synchronize, data_quality_report, MultiTimeframeSnapshot,
-            DECISION_TIMEFRAMES, SYNC_TIMEFRAMES,
+            DECISION_TIMEFRAMES, SYNC_TIMEFRAMES, TimeframeSeries, TimeframeQuality,
         )
+        from app.api.v1.endpoints.intelligence import _agreement_ratio
         from app.services.brain.regime_engine import detect_regime
-        from app.services.brain.decision_engine import DecisionEngine, BUY, SELL, HOLD, NO_TRADE
+        from app.services.brain.decision_engine import DecisionEngine, BUY, SELL, HOLD, NO_TRADE, get_decision_engine
         from app.core.datetime_utils import now_ist, IST
 
         # Check Fyers authentication
@@ -1087,8 +1088,8 @@ async def get_ai_signals(
 
             # ---- 1. Fetch candles for multi-timeframe analysis ----
             primary_tfs = ["3m", "5m", "15m", "30m", "1h", "4h", "1d"]
-            candles_by_tf: Dict[str, Sequence[Dict[str, Any]]] = {}
-            quality_reports: Dict[str, Dict[str, Any]] = {}
+            candles_by_tf: Dict[str, List[Dict[str, Any]]] = {}
+            series_list: List[TimeframeSeries] = []
 
             for tf in primary_tfs:
                 candles = await indicator_service.fetch_candles(ticker, tf, 100)
@@ -1104,15 +1105,32 @@ async def get_ai_signals(
                     # Sort ascending by timestamp
                     norm_candles.sort(key=lambda x: x.get("ts", 0))
                     candles_by_tf[tf] = norm_candles
-                    
-                    # Quality report
-                    qr = data_quality_report(MultiTimeframeSnapshot(
-                        symbol=symbol,
-                        reference=now_ist(),
-                        market_open=bool(quote.get("status", {}).get("is_market_open", False)),
-                        timeframes={tf: type("F", (), {"series": norm_candles})() for tf in candles_by_tf},
-                    ))
-                    quality_reports[tf] = qr
+
+                    # Create TimeframeSeries with quality verdict
+                    quality = TimeframeQuality(
+                        timeframe=tf,
+                        status="ok" if norm_candles else "no_data",
+                        candles=len(norm_candles),
+                    )
+                    ts_series = TimeframeSeries(timeframe=tf, candles=norm_candles, quality=quality)
+                    series_list.append(ts_series)
+
+            # Synchronize timeframes and create multi-timeframe snapshot
+            if series_list:
+                series_dict = {ts.timeframe: ts for ts in series_list}
+                sync = synchronize(series_dict)
+                market_open = bool(quote.get("status", {}).get("is_market_open", False)) if quotes else False
+                mt_snapshot = MultiTimeframeSnapshot(
+                    symbol=symbol,
+                    reference=now_ist(),
+                    market_open=market_open,
+                    timeframes={ts.timeframe: ts for ts in series_list},
+                    sync=sync,
+                )
+                qr = data_quality_report(mt_snapshot)
+                quality_reports = qr.get("timeframes", {})
+            else:
+                quality_reports = {}
 
             # ---- 2. Check data freshness ----
             all_fresh = all(
@@ -1141,24 +1159,15 @@ async def get_ai_signals(
                 )
                 continue
 
-            # ---- 3. Build multi-timeframe snapshot ----
-            snapshot = synchronize(
-                symbol=symbol,
-                reference=now_ist(),
-                tickers=tickers,
-                primary_tfs=primary_tfs,
-                candles_by_tf=candles_by_tf,
-            )
-
-            # ---- 4. Detect regime ----
-            regime_result = detect_regime(snapshot)
-            regime = regime_result.get("regime", "unknown")
-            regime_label = regime_result.get("label", "Unknown")
-            regime_confidence = regime_result.get("confidence", 0.0)
-
-            # ---- 5. Run indicator intelligence on primary timeframe ----
-            # Get all 169 indicator IDs from registry
+            # ---- 3. Continue with indicator intelligence ----
+            # All indicator IDs from registry
             all_indicator_ids = list(REGISTRY.keys())
+            
+            # Detect market regime from multi-timeframe candles
+            regime_result = detect_regime(candles_by_tf)
+            regime = regime_result.regime
+            regime_label = regime_result.label
+            regime_confidence = round(regime_result.confidence, 2)
             
             # Compute indicators for primary timeframe (5m)
             primary_candles = candles_by_tf.get("5m", [])
@@ -1200,16 +1209,16 @@ async def get_ai_signals(
                 classified_indicators.append(classification)
 
             # ---- 6. Compute multi-timeframe agreement ----
-            agreement_ratio = _agreement_ratio(snapshot, "bullish")
-            bearish_agreement = _agreement_ratio(snapshot, "bearish")
+            agreement_ratio = _agreement_ratio(mt_snapshot, "bullish")
+            bearish_agreement = _agreement_ratio(mt_snapshot, "bearish")
 
             # ---- 7. Run regime-aware decision engine ----
             # Prepare the snapshot data for the decision engine
             md: Dict[str, Any] = {
                 "symbol": symbol,
                 "regime": {"regime": regime, "label": regime_label, "confidence": regime_confidence},
-                "multi_timeframe": snapshot.sync.as_dict(),
-                "quality": data_quality_report(snapshot),
+                "multi_timeframe": mt_snapshot.sync.as_dict(),
+                "quality": data_quality_report(mt_snapshot),
                 "indicators": {
                     "primary": {
                         "summary": {
@@ -1290,7 +1299,11 @@ async def get_ai_signals(
                 conflicting = []
 
             # Compute risk/reward if applicable
-            risk_reward_val = risk_reward if risk_reward is not None else None
+            if action == NO_TRADE:
+                risk_reward_val = None
+            else:
+                # Basic risk/reward based on signal type and regime
+                risk_reward_val = 2.0 if regime in ("trend_up", "trend_down") else 1.5
 
             signals.append(
                 AISignalResponse(
