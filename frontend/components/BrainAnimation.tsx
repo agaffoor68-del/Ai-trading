@@ -258,7 +258,7 @@ export function BrainAnimation({
         }
       }
 
-      ctiveNeurons.forEach((neuron) => {
+      activeNeurons.forEach((neuron) => {
         signalPulse.progress += delta * 4 * speedMult;
         if (signalPulse.progress >= 1) {
           signalPulse.active = false;
@@ -341,7 +341,7 @@ export function BrainAnimation({
       }
 
       // When signal pulse is active, green burst
-      ctiveNeurons.forEach((neuron) => {
+      activeNeurons.forEach((neuron) => {
         // Neurons glow green for signal generation
         ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00FF66');
   ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.min(1, neuron.userData.baseOpacity + 0.4);
