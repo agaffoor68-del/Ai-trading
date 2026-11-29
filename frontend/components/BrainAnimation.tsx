@@ -70,10 +70,50 @@ export function BrainAnimation({
     
     renderer.setSize(canvasRef.current.clientWidth, canvasRef.current.clientHeight);
 
-    // Enable frustum culling for performance
-    renderer.autoUpdate = false;
+    // ============= ANIMATION LOOP =============
 
-    // ============= 3D BRAIN MODEL =============
+    const animate = function () {
+      requestAnimationFrame(animate);
+
+      const delta = clock.getDelta();
+      const time = clock.getElapsedTime();
+      const speedMult = reducedMotion ? 0 : speed;
+
+      // Continuous 360-degree rotation - core brain animation
+      brainMesh.rotation.y += 0.005 * speedMult;
+      brainMesh.rotation.x += 0.002 * speedMult;
+
+      // ============= NEURAL ACTIVITY BASED ON REAL EVENTS =============
+
+      // Update neuron activity - subtle continuous pulsing
+      activeNeurons.forEach((neuron, i) => {
+        const phase = neuron.userData.pulsePhase;
+        const timeFactor = time * 0.4 + phase;
+
+        // Subtle continuous pulsing for background activity
+        neuron.scale.set(
+          1 + Math.sin(timeFactor) * 0.08,
+          1 + Math.cos(timeFactor * 0.9) * 0.08,
+          1 + Math.sin(timeFactor * 1.15) * 0.08
+        );
+        neuron.material.opacity = neuron.userData.baseOpacity + Math.sin(timeFactor * 1.2 + i) * 0.1;
+      });
+
+      // Update pulse progress
+      if (marketPulse.active) {
+        marketPulse.progress += delta * 2.5 * speedMult;
+        if (marketPulse.progress >= 1) {
+          marketPulse.active = false;
+          marketPulse.progress = 0;
+        }
+      }
+
+      // ============= RENDER =============
+
+      renderer.render(scene, camera);
+    };
+
+    animate();
     
     // Create optimized brain geometry - icosphere with 4 subdivisions
     // Lower subdivision on mobile for performance
@@ -215,8 +255,6 @@ export function BrainAnimation({
       progress: 0,
     };
 
-    // ============= ANIMATION LOOP =============
-    
     const clock = new THREE.Clock();
 
     function animate() {
@@ -371,13 +409,6 @@ export function BrainAnimation({
 
     // ============= INTERACTION: ZOOM & ROTATE =============
     
-    const controls = new THREE.OrbitControls(camera, canvasRef.current);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.05;
-    controls.maxPolarAngle = Math.PI / 2.1;
-    controls.minPolarAngle = 0.2;
-    controls.enablePan = false;
-
     // Resize handler with adaptive quality
     window.addEventListener('resize', () => {
       const width = canvasRef.current.clientWidth;
