@@ -22,7 +22,7 @@ export function BrainAnimation({
   reducedMotion?: boolean;
 }) {
   const { signals, isLoading, isError, error, isFyersNotConnected, isFyersConnected } = useAISignals();
-  const { quotes, isQuotesLoading } = useMarketQuotes([
+  const { quotes, isLoading: quotesLoading } = useMarketQuotes([
     "NSE:NIFTY50-INDEX",
     "NSE:NIFTYBANK-INDEX",
   ]);
