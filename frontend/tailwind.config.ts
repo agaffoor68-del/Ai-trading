@@ -50,7 +50,6 @@ const config: Config = {
         'glow-electric-blue': '0 0 20px rgba(0, 204, 255, 0.3), 0 0 40px rgba(0, 204, 255, 0.1)',
         'glow-violet': '0 0 20px rgba(168, 85, 247, 0.3), 0 0 40px rgba(168, 85, 247, 0.1)',
         'glow-emerald': '0 0 20px rgba(82, 231, 141, 0.3), 0 0 40px rgba(82, 231, 141, 0.1)',
-        'glow-sapphire': '0 0 20px rgba(8, 145, 178, 0.3), 0 0 40px rgba(8, 145, 178, 0.1)',
         'inner-glow': 'inset 0 1px 0 rgba(255, 255, 255, 0.05)',
         'panel-shadow': '0 4px 20px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.2)',
         'panel-shadow-inset': '0 1px 2px rgba(0, 0, 0, 0.3)',
@@ -74,6 +73,8 @@ const config: Config = {
       },
     },
   },
+  safelist: [],
+  plugins: [],
 };
 
 export default config;
