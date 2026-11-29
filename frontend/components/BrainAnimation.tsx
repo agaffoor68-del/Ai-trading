@@ -311,9 +311,10 @@ export function BrainAnimation({
       // ============= NEURAL ACTIVATION VISUALIZATION =============
 
       // When market data pulse is active, specific neuron regions illuminate
-      const marketPulseIntensity = marketPulse.active > 0.3 ? 1 : 0;
+      // Market data pulse illumination
+      const marketPulseIntensity = marketPulse.active ? 1 : 0;
       activeNeurons.forEach((neuron) => {
-        if (marketPulse.active > 0.3) {
+        if (marketPulse.active) {
           // Brighten neurons for market data flow - cyan
           neuron.material.opacity = Math.min(1, neuron.userData.baseOpacity + 0.4 * marketPulseIntensity);
           neuron.material.color.set('#00F0FF');
@@ -327,7 +328,7 @@ export function BrainAnimation({
       });
 
       // When AI analysis pulse is active, violet illumination
-      if (analysisPulse.active > 0.3) {
+      if (analysisPulse.active) {
         activeNeurons.forEach((neuron) => {
           neuron.material.color.set('#A855F7');
           neuron.material.opacity = Math.min(1, neuron.userData.baseOpacity + 0.35);
@@ -340,7 +341,7 @@ export function BrainAnimation({
       }
 
       // When signal pulse is active, green burst
-      if (signalPulse.active > 0.3) {
+      if (signalPulse.active) {
         // Neurons glow green for signal generation
         activeNeurons.forEach((neuron) => {
           neuron.material.color.set('#00FF66');
