@@ -316,12 +316,12 @@ export function BrainAnimation({
       activeNeurons.forEach((neuron) => {
         if (marketPulse.active) {
           // Brighten neurons for market data flow - cyan
-          neuron.material.opacity = Math.min(1, neuron.userData.baseOpacity + 0.4 * marketPulseIntensity);
+          ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.min(1, neuron.userData.baseOpacity + 0.4 * marketPulseIntensity);
           neuron.material.color.set('#00F0FF');
           neuron.scale.set(1.3 * marketPulseIntensity, 1.3 * marketPulseIntensity, 1.3 * marketPulseIntensity);
         } else {
           // Reset to normal when no market data pulse
-          neuron.material.opacity = Math.max(0.1, neuron.userData.baseOpacity);
+          ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.max(0.1, neuron.userData.baseOpacity);
           neuron.material.color.set('#00F0FF');
           neuron.scale.set(1, 1, 1);
         }
