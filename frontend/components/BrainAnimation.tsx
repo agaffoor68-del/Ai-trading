@@ -330,13 +330,13 @@ export function BrainAnimation({
       // When AI analysis pulse is active, violet illumination
       if (analysisPulse.active) {
         activeNeurons.forEach((neuron) => {
-          neuron.material.color.set('#A855F7');
-          neuron.material.opacity = Math.min(1, neuron.userData.baseOpacity + 0.35);
+          ;(neuron.material as THREE.MeshBasicMaterial).color.set('#A855F7');
+          ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.min(1, neuron.userData.baseOpacity + 0.35);
         });
       } else {
         // Reset to cyan when no analysis pulse
         activeNeurons.forEach((neuron) => {
-          neuron.material.color.set('#00F0FF');
+          ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00F0FF');
         });
       }
 
@@ -350,7 +350,7 @@ export function BrainAnimation({
       } else {
         // Reset to cyan when no signal pulse
         activeNeurons.forEach((neuron) => {
-          neuron.material.color.set('#00F0FF');
+          ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00F0FF');
         });
       }
 
