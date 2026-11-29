@@ -3,12 +3,13 @@
 import { useEffect, useState } from "react";
 import { useAISignals } from "@/lib/hooks";
 import { motion } from "framer-motion";
+import { AlertCircle } from "lucide-react";
 
 interface NewsItem { id: string; title: string; sentiment: "positive" | "negative" | "neutral"; }
 
 export function AINewsIntelligence() {
   const { isLoading, isError, error } = useAISignals();
-  const [items, setItems] = useState([]);
+  const [items, setItems] = useState<NewsItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {

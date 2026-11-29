@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useAISignals } from "@/lib/hooks";
 import { motion } from "framer-motion";
+import { Loader2, AlertCircle } from "lucide-react";
 
 interface LearningReport {
   id: string;

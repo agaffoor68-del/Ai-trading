@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useCandles } from "@/lib/hooks";
 import { useAISignals } from "@/lib/hooks";
 import { LineChart, XAxis, YAxis, Tooltip, Legend, CartesianGrid, BrushX } from "react-chartjs-2";
+import { Loader2, AlertCircle } from "lucide-react";
 
 // Technical Analysis Panel with real indicators from backend
 // Displays: RSI, MACD, EMA, SMA, VWAP, Bollinger Bands, Supertrend, Support/Resistance, Volume
