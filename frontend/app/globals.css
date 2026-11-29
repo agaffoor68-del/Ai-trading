@@ -78,19 +78,31 @@
   }
 
   .badge-success {
-    @apply badge text-neon-green border border-neon-green/30;background-color: rgba(0, 255, 102, 0.2);
+    @apply badge;
+    color: #00ff66;
+    background-color: rgba(0, 255, 102, 0.2);
+    border: 1px solid rgba(0, 255, 102, 0.3);
   }
 
   .badge-warning {
-    @apply badge text-neon-orange border border-neon-orange/30;background-color: rgba(249, 115, 22, 0.2);
+    @apply badge;
+    color: #fb7316;
+    background-color: rgba(249, 115, 22, 0.2);
+    border: 1px solid rgba(249, 115, 22, 0.3);
   }
 
   .badge-error {
-    @apply badge text-neon-red border border-neon-red/30;background-color: rgba(255, 0, 60, 0.2);
+    @apply badge;
+    color: #ff003c;
+    background-color: rgba(255, 0, 60, 0.2);
+    border: 1px solid rgba(255, 0, 60, 0.3);
   }
 
   .badge-info {
-    @apply badge text-neon-cyan border border-neon-cyan/30;background-color: rgba(0, 255, 255, 0.2);
+    @apply badge;
+    color: #00ffff;
+    background-color: rgba(0, 255, 255, 0.2);
+    border: 1px solid rgba(0, 255, 255, 0.3);
   }
 
   .stat-card {
