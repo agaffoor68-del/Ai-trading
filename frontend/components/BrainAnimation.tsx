@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
+import * as THREE from "three";
 import { useAISignals, useMarketQuotes, useMarketStatus, useFyersStatus } from "@/lib/hooks";
 
 // Realistic 3D Human Brain with Neural Electrical Activity
@@ -45,8 +46,8 @@ export function BrainAnimation({
   const useReducedQuality = isMobile || reducedMotion;
 
   useEffect(() => {
-    // Only proceed if Three.js is available
-    if (typeof THREE === "undefined" || !canvasRef.current) return;
+    // Only proceed if canvas is available
+    if (!canvasRef.current) return;
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(
