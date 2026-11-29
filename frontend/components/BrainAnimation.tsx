@@ -238,7 +238,7 @@ export function BrainAnimation({
           1 + Math.cos(timeFactor * 0.9) * 0.08,
           1 + Math.sin(timeFactor * 1.15) * 0.08
         );
-        neuron.material.opacity = neuron.userData.baseOpacity + Math.sin(timeFactor * 1.2 + i) * 0.1;
+        ;(neuron.material as THREE.MeshBasicMaterial).opacity = neuron.userData.baseOpacity + Math.sin(timeFactor * 1.2 + i) * 0.1;
       });
 
       // Update pulse progress
