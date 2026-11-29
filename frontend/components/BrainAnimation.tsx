@@ -70,50 +70,7 @@ export function BrainAnimation({
     
     renderer.setSize(canvasRef.current.clientWidth, canvasRef.current.clientHeight);
 
-    // ============= ANIMATION LOOP =============
-
-    const animate = function () {
-      requestAnimationFrame(animate);
-
-      const delta = clock.getDelta();
-      const time = clock.getElapsedTime();
-      const speedMult = reducedMotion ? 0 : speed;
-
-      // Continuous 360-degree rotation - core brain animation
-      brainMesh.rotation.y += 0.005 * speedMult;
-      brainMesh.rotation.x += 0.002 * speedMult;
-
-      // ============= NEURAL ACTIVITY BASED ON REAL EVENTS =============
-
-      // Update neuron activity - subtle continuous pulsing
-      activeNeurons.forEach((neuron, i) => {
-        const phase = neuron.userData.pulsePhase;
-        const timeFactor = time * 0.4 + phase;
-
-        // Subtle continuous pulsing for background activity
-        neuron.scale.set(
-          1 + Math.sin(timeFactor) * 0.08,
-          1 + Math.cos(timeFactor * 0.9) * 0.08,
-          1 + Math.sin(timeFactor * 1.15) * 0.08
-        );
-        neuron.material.opacity = neuron.userData.baseOpacity + Math.sin(timeFactor * 1.2 + i) * 0.1;
-      });
-
-      // Update pulse progress
-      if (marketPulse.active) {
-        marketPulse.progress += delta * 2.5 * speedMult;
-        if (marketPulse.progress >= 1) {
-          marketPulse.active = false;
-          marketPulse.progress = 0;
-        }
-      }
-
-      // ============= RENDER =============
-
-      renderer.render(scene, camera);
-    };
-
-    animate();
+    // ============= 3D BRAIN MODEL =============
     
     // Create optimized brain geometry - icosphere with 4 subdivisions
     // Lower subdivision on mobile for performance
