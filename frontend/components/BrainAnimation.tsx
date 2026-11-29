@@ -258,7 +258,7 @@ export function BrainAnimation({
         }
       }
 
-      if (signalPulse.active) {
+      ctiveNeurons.forEach((neuron) => {
         signalPulse.progress += delta * 4 * speedMult;
         if (signalPulse.progress >= 1) {
           signalPulse.active = false;
@@ -319,7 +319,7 @@ export function BrainAnimation({
           ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.min(1, neuron.userData.baseOpacity + 0.4 * marketPulseIntensity);
           ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00F0FF');
           neuron.scale.set(1.3 * marketPulseIntensity, 1.3 * marketPulseIntensity, 1.3 * marketPulseIntensity);
-        } else {
+        });
           // Reset to normal when no market data pulse
           ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.max(0.1, neuron.userData.baseOpacity);
           ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00F0FF');
@@ -333,7 +333,7 @@ export function BrainAnimation({
           ;(neuron.material as THREE.MeshBasicMaterial).color.set('#A855F7');
           ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.min(1, neuron.userData.baseOpacity + 0.35);
         });
-      } else {
+      });
         // Reset to cyan when no analysis pulse
         activeNeurons.forEach((neuron) => {
           ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00F0FF');
@@ -341,11 +341,11 @@ export function BrainAnimation({
       }
 
       // When signal pulse is active, green burst
-      if (signalPulse.active) {
+      ctiveNeurons.forEach((neuron) => {
         // Neurons glow green for signal generation
         ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00FF66');
-          ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.min(1, neuron.userData.baseOpacity + 0.4);
-      } else {
+  ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.min(1, neuron.userData.baseOpacity + 0.4);
+      });
         // Reset to cyan when no signal pulse
         activeNeurons.forEach((neuron) => {
           ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00F0FF');
