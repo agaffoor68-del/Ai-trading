@@ -290,7 +290,7 @@ export function BrainAnimation({
       // AI analysis activation: when AI signals are generated from analysis
       if (signals && signals.length > 0 && !analysisPulse.active && !reducedMotion) {
         const hasRecentSignal = signals.some(
-          (s) => s.timestamp && Date.now() - new Date(s.timestamp).getTime() < 60000
+          (s: { timestamp: Date }) => s.timestamp && Date.now() - new Date(s.timestamp).getTime() < 60000
         );
         if (hasRecentSignal) {
           analysisPulse.active = true;
@@ -300,7 +300,7 @@ export function BrainAnimation({
 
       // Signal generation: when a genuine AI signal is produced (non-HOLD)
       if (signals && signals.length > 0 && !signalPulse.active && !reducedMotion) {
-        const nonHoldSignals = signals.filter((s) => s.signal && s.signal !== "HOLD");
+        const nonHoldSignals = signals.filter((s: { signal: string }) => s.signal && s.signal !== "HOLD");
         if (nonHoldSignals.length > 0) {
           // Trigger signal pulse when new non-HOLD signal appears
           signalPulse.active = true;
