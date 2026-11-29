@@ -343,10 +343,8 @@ export function BrainAnimation({
       // When signal pulse is active, green burst
       if (signalPulse.active) {
         // Neurons glow green for signal generation
-        activeNeurons.forEach((neuron) => {
-          neuron.material.color.set('#00FF66');
-          neuron.material.opacity = Math.min(1, neuron.userData.baseOpacity + 0.4);
-        });
+        ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00FF66');
+          ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.min(1, neuron.userData.baseOpacity + 0.4);
       } else {
         // Reset to cyan when no signal pulse
         activeNeurons.forEach((neuron) => {
