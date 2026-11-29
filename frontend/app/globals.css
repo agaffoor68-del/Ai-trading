@@ -78,19 +78,19 @@
   }
 
   .badge-success {
-    @apply badge rgba(0, 255, 102, 0.2) text-neon-green border border-neon-green/30;
+    @apply badge text-neon-green border border-neon-green/30;background-color: rgba(0, 255, 102, 0.2);
   }
 
   .badge-warning {
-    @apply badge rgba(249, 115, 22, 0.2) text-neon-orange border border-neon-orange/30;
+    @apply badge text-neon-orange border border-neon-orange/30;background-color: rgba(249, 115, 22, 0.2);
   }
 
   .badge-error {
-    @apply badge rgba(255, 0, 60, 0.2) text-neon-red border border-neon-red/30;
+    @apply badge text-neon-red border border-neon-red/30;background-color: rgba(255, 0, 60, 0.2);
   }
 
   .badge-info {
-    @apply badge rgba(0, 255, 255, 0.2) text-neon-cyan border border-neon-cyan/30;
+    @apply badge text-neon-cyan border border-neon-cyan/30;background-color: rgba(0, 255, 255, 0.2);
   }
 
   .stat-card {
