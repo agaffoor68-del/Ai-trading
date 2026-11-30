@@ -3,7 +3,7 @@
 > **RESUME PROTOCOL**: read this file, then `git status` + `git log --oneline -5`, then read "Current Working File" and continue from "Exact Next Step". Never redo "Completed Tasks".
 
 ## Project Status
-**Current Phase**: Vercel build blockers cleared and pushed - both frontend components type-check clean  
+**Current Phase**: Crypto theme applied (committed `a62e3e0`); 5 hardcoded text outliers and the dead `tailwind.config.ts` remain  
 **Last Updated**: 2026-11-30  
 **Critical Issue**: FIXED - AI signals endpoint returns HTTP 200; BrainAnimation and TechnicalAnalysisPanel compile with zero TypeScript errors
 
@@ -39,7 +39,14 @@
 
 ### Phase 5: Vercel Frontend Build Fixes
 - [x] `frontend/components/BrainAnimation.tsx` - fixed unbalanced brackets (line 267 `}` must be `});`; 3 blocks closed `if` with `});` instead of `} else {`), undefined `controls`, invalid `<sphere>` R3F element, unattached `canvasRef`, SSR-unsafe `navigator` read. Loop moved into `useFrame`, geometry into `useMemo`. Committed `19f2fab`, pushed.
-- [x] `frontend/components/TechnicalAnalysisPanel.tsx` - removed dead `react-chartjs-2` import (JSX used neither recharts nor chart.js), implemented the RSI chart with `lightweight-charts` (already installed), fixed MACD math, broken BB-width template string, empty Support/Resistance, unguarded volume access. **Uncommitted.**
+- [x] `frontend/components/TechnicalAnalysisPanel.tsx` - removed dead `react-chartjs-2` import (JSX used neither recharts nor chart.js), implemented the RSI chart with `lightweight-charts` (already installed), fixed MACD math, broken BB-width template string, empty Support/Resistance, unguarded volume access. Committed `a4dd077`.
+
+### Phase 6: Crypto Platform Theme Overhaul
+- [x] `frontend/tailwind.config.js` - crypto palette added (bg `#0B0E14`, neon purple `#8B5CF6`, electric blue `#3B82F6`); ALL legacy token names preserved with remapped values so no component class renames were needed.
+- [x] Root cause found: Tailwind resolves `tailwind.config.js` before `tailwind.config.ts`, so **`tailwind.config.ts` is dead code**. The active `.js` never defined `neon-cyan/green/red/orange/purple`, so 321 `text-neon-*` usages plus all `bg-neon-*` and gradient variants compiled to NO CSS. Fixed by restoring those colors in the `.js`.
+- [x] `frontend/app/globals.css` - deep navy background with purple radial glow, purple scrollbar, `--muted-foreground` raised 42% -> 65% (the faded-text cause), all `@layer components` rules rebuilt in the new palette.
+- [x] `frontend/app/layout.tsx` - `next/font/google` for Inter (body), Space Grotesk (display), JetBrains Mono (numeric). Metadata + `SidebarProvider` untouched.
+- [ ] 5 hardcoded text outliers still to change (listed in Next Step).
 
 ## Partially Completed Tasks
 
@@ -147,7 +154,13 @@
 ### Frontend Type-Checks (strict, `jsx: preserve`, `@/*` paths):
 - [x] `components/BrainAnimation.tsx` -> exit 0, zero errors
 - [x] `components/TechnicalAnalysisPanel.tsx` -> exit 0, zero errors
+- [x] `app/layout.tsx` (with next/font wiring) -> exit 0, zero errors
 - [ ] Full `npm run build` / `next build` NOT yet run
+
+### Tailwind Compile Checks:
+- [x] `tailwindcss -i app/globals.css` -> exit 0, no warnings
+- [x] Every `@layer components` rule validated via a temporary probe file (deleted after)
+- [x] `text-neon-cyan` emits `rgb(59 130 246)`; neon palette present in output
 
 ## Known Blockers
 
@@ -176,22 +189,28 @@
 - **Status**: FIXED - endpoint includes `risk_reward_ratio` in AISignalResponse
 
 ## Current Working File
-- `frontend/components/TechnicalAnalysisPanel.tsx` - RSI chart via lightweight-charts, indicators computed in `useMemo` (uncommitted)
-- Previously: `app/api/v1/endpoints/market.py` - AI signals endpoint, now functional
+- `frontend/tailwind.config.js` + `frontend/app/globals.css` + `frontend/app/layout.tsx` - crypto theme (committed `a62e3e0`)
+- Previously: `frontend/components/TechnicalAnalysisPanel.tsx` - RSI chart via lightweight-charts (committed `a4dd077`)
 
 ## Exact Last Completed Step
-- Ran `tsc -p` (focused temp config, deleted afterwards) on `frontend/components/TechnicalAnalysisPanel.tsx` -> **exit 0, zero errors**
-- Confirmed the file was in the compilation program (`--listFiles`) and that no file imports `react-chartjs-2`, `recharts` or `chart.js`
-- Earlier this session: `BrainAnimation.tsx` fixed, type-checked and pushed as `19f2fab`
-- (Before that) Fixed all pipeline issues in `app/api/v1/endpoints/market.py`; `/api/v1/market/ai/signals` returns HTTP 200
+- Rewrote the 3 theme files, then verified: Tailwind CLI compiled `globals.css` -> exit 0, no warnings; a temporary probe file forced every `@layer components` rule to compile (all emitted, probe deleted); `text-neon-cyan` now emits `rgb(59 130 246)`; `tsc -p` on `app/layout.tsx` -> exit 0
+- Corrected an earlier misread: `.btn-primary` / `.input-field` / `.glass-card` were never broken by `@apply` - they have 0 `.tsx` usages and Tailwind tree-shakes them
+- Earlier: `TechnicalAnalysisPanel.tsx` (`a4dd077`), `BrainAnimation.tsx` (`19f2fab`)
 
 ## Exact Next Step
-1. Optionally run `cd frontend && npm run build` for a full Next.js build check (`tsc` alone has been run so far)
-2. **Frontend integration**: Update `AISignalCard.tsx` to display actual backend data fields
-3. **Test end-to-end**: Refresh page and verify AI panel populated with genuine analysis
-4. Decide whether to commit or gitignore the untracked leftovers listed in Pending Tasks
+1. Replace the 5 hardcoded text outliers: `AILearningCenter.tsx:41` (`text-gray-300`), `CandlestickChart.tsx:255` (`text-white/80`), `:311` and `:322` (`text-white/50`), `:330` (`text-white/60`) -> all to `text-text-secondary`
+2. Delete the dead `frontend/tailwind.config.ts` (shadowed by `.js`, never applied) - needs user approval
+3. Optionally run `cd frontend && npm run build` for a full Next.js build check (`tsc` alone has been run so far; `next/font/google` needs network)
+4. **Frontend integration**: Update `AISignalCard.tsx` to display actual backend data fields
 
 ## Important Architectural Decisions
+
+### Theme tokens are remapped, never renamed
+- All components use semantic tokens (`bg-card-bg`, `text-text-muted`, `border-glow-border`), NOT raw gray scales
+- Retheming is done by changing token VALUES in `tailwind.config.js`; do not mass-rename classes
+- P&L semantics are preserved: `neon-green` = up, `neon-red` = down. Never recolor these to the brand purple
+- `tailwind.config.js` is the ACTIVE config (Tailwind resolves `.js` before `.ts`). `tailwind.config.ts` is dead - do not edit it expecting changes
+- Fonts: `next/font/google` sets CSS variables on `<html>`; `fontFamily` in the config reads those variables. Use `font-display` for headings, `font-mono` for prices
 
 ### Fyers API v3 Only
 - Non-negotiable: Fyers API v3 is the ONLY data source (per app/api/v1/endpoints/market.py Phase 1 rules)
@@ -216,7 +235,7 @@
 ## Deployment Commit Details
 
 ### Current Branch: main
-### Latest Commit: a4dd077 - Fix TechnicalAnalysisPanel chart imports and RSI rendering
+### Latest Commit: a62e3e0 - Overhaul UI theme to crypto platform palette
 ### Pending Commit: none
 ### Next Commit: Will fix frontend AI panel integration after backend pipeline fix
 
