@@ -3,7 +3,7 @@
 > **RESUME PROTOCOL**: read this file, then `git status` + `git log --oneline -5`, then read "Current Working File" and continue from "Exact Next Step". Never redo "Completed Tasks".
 
 ## Project Status
-**Current Phase**: Vercel build blockers cleared - both frontend components type-check clean, awaiting commit of TechnicalAnalysisPanel  
+**Current Phase**: Vercel build blockers cleared and pushed - both frontend components type-check clean  
 **Last Updated**: 2026-11-30  
 **Critical Issue**: FIXED - AI signals endpoint returns HTTP 200; BrainAnimation and TechnicalAnalysisPanel compile with zero TypeScript errors
 
@@ -186,10 +186,10 @@
 - (Before that) Fixed all pipeline issues in `app/api/v1/endpoints/market.py`; `/api/v1/market/ai/signals` returns HTTP 200
 
 ## Exact Next Step
-1. Commit `frontend/components/TechnicalAnalysisPanel.tsx` and push to `origin/main` (awaiting user request)
-2. Optionally run `cd frontend && npm run build` for a full Next.js build check (`tsc` alone has been run so far)
-3. **Frontend integration**: Update `AISignalCard.tsx` to display actual backend data fields
-4. **Test end-to-end**: Refresh page and verify AI panel populated with genuine analysis
+1. Optionally run `cd frontend && npm run build` for a full Next.js build check (`tsc` alone has been run so far)
+2. **Frontend integration**: Update `AISignalCard.tsx` to display actual backend data fields
+3. **Test end-to-end**: Refresh page and verify AI panel populated with genuine analysis
+4. Decide whether to commit or gitignore the untracked leftovers listed in Pending Tasks
 
 ## Important Architectural Decisions
 
@@ -216,8 +216,8 @@
 ## Deployment Commit Details
 
 ### Current Branch: main
-### Latest Commit: 19f2fab - Fix BrainAnimation syntax errors and drive pulses from useFrame
-### Pending Commit: TechnicalAnalysisPanel.tsx (chart import fix) + PROJECT_PROGRESS.md
+### Latest Commit: a4dd077 - Fix TechnicalAnalysisPanel chart imports and RSI rendering
+### Pending Commit: none
 ### Next Commit: Will fix frontend AI panel integration after backend pipeline fix
 
 ### Deployment Commands:
