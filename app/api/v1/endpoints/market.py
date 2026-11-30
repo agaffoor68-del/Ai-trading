@@ -17,6 +17,11 @@ from app.core.config import settings
 from app.core.symbol_map import to_fyers
 from app.core.datetime_utils import IST, now_ist
 from app.core.market_calendar import MarketCalendar
+from app.services.fyers_history_service import (
+    CircuitOpen,
+    FyersRateLimit,
+    fyers_history_service,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -409,7 +414,7 @@ async def search_symbols(
 INTERVAL_TO_RESOLUTION = {
     "1m": "1", "2m": "2", "3m": "3", "5m": "5", "10m": "10", "15m": "15",
     "20m": "20", "30m": "30", "45m": "45", "60m": "60", "1h": "60",
-    "2h": "120", "4h": "240", "1d": "1D", "d": "1D",
+    "2h": "120", "4h": "240", "1d": "D", "d": "D",
 }
 
 
@@ -424,8 +429,6 @@ async def get_candles(
 
     Returns: [{"time": epoch_seconds, "open", "high", "low", "close", "volume"}, ...]
     """
-    from app.services.fyers_api import fyers_api_client
-
     resolution = INTERVAL_TO_RESOLUTION.get(interval.strip().lower())
     if not resolution:
         raise HTTPException(
@@ -435,18 +438,25 @@ async def get_candles(
 
     symbol = to_fyers(symbol)
 
-    now = int(now_ist().timestamp())
-
-    # Graceful market-closed handling: on weekends/holidays Fyers REST may
-    # return stale or empty data. Cap the lookback so we always get the last
-    # available session's candles instead of hanging on an empty window.
-    result = await fyers_api_client.get_history(symbol, resolution, now - days * 86400, now)
-
-    if "error" in result:
-        raise HTTPException(status_code=result.get("status", 502), detail={"code": "FYERS_ERROR", "message": result["error"]})
+    try:
+        result = await fyers_history_service.get_history(symbol, interval, days)
+    except FyersRateLimit as exc:
+        # Upstream Fyers rate limit (HTTP 429 / code 1015) -> surface as HTTP 429
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "FYERS_RATE_LIMIT", "message": str(exc)},
+            headers={"Retry-After": str(exc.retry_after)},
+        )
+    except CircuitOpen as exc:
+        # Circuit breaker open -> surface as HTTP 503 (retry later)
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "CIRCUIT_OPEN", "message": str(exc)},
+            headers={"Retry-After": str(exc.retry_after)},
+        )
 
     candles = []
-    for row in result["candles"]:
+    for row in result.candles:
         if len(row) < 5:
             continue
         candles.append({

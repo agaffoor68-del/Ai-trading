@@ -184,17 +184,45 @@ def test_auth_failure_maps_to_401(client):
     assert "re-login" in result["error"]
 
 
-def test_retryable_status_is_retried_then_succeeds(client):
-    """A 429 on the first attempt is retried; the retry returns candles."""
-    _use_session(client, [
+def test_rate_limit_is_not_retried(client):
+    """A 429 (code 1015) must surface immediately: retrying would amplify the stampede."""
+    session = _use_session(client, [
         _FakeResponse(429, {"s": "error", "message": "Too many requests"}),
         _FakeResponse(200, {"s": "ok", "candles": [[1, 1, 2, 0.5, 1.5, 10]]}),
     ])
 
     result = asyncio.run(client.get_history("NSE:NIFTY50-INDEX", "5", 1, 2))
 
+    assert result["status"] == 429
+    assert len(session.calls) == 1  # never retried
+
+
+def test_transient_server_error_is_retried_then_succeeds(client):
+    """Only transient 5xx / network errors are retried; 429 is never among them."""
+    session = _use_session(client, [
+        _FakeResponse(503, {"s": "error", "message": "Service Unavailable"}),
+        _FakeResponse(200, {"s": "ok", "candles": [[1, 1, 2, 0.5, 1.5, 10]]}),
+    ])
+
+    result = asyncio.run(client.get_history("NSE:NIFTY50-INDEX", "5", 1, 2))
+
     assert result["candles"]
-    assert len(client._get_session.__self__.calls) == 2 if hasattr(client._get_session, "__self__") else True
+    assert len(session.calls) == 2
+
+
+def test_history_service_cache_key_is_bucket_aligned():
+    """The cache key must be bucket aligned so identical windows share a key."""
+    from app.services.fyers_history_service import fyers_history_service
+
+    key = fyers_history_service._cache_key("NSE:NIFTY50-INDEX", "5", 1795578000, 1795578300)
+    assert key == "fyers:hist:NSE:NIFTY50-INDEX:5:1795578000:1795578300"
+
+
+def test_history_service_rejects_unsupported_interval():
+    from app.services.fyers_history_service import fyers_history_service
+
+    with pytest.raises(ValueError):
+        asyncio.run(fyers_history_service.get_history("NSE:NIFTY50-INDEX", "7m", 5))
 
 
 def test_non_retryable_error_is_not_retried(client):

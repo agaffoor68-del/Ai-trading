@@ -286,12 +286,12 @@ class TradingDataService:
             if cached and len(cached) >= lookback:
                 return cached[-lookback:]
 
-        # Fetch from Fyers
-        from app.api.v1.endpoints.market import INTERVAL_TO_RESOLUTION
-        resolution = INTERVAL_TO_RESOLUTION.get(interval.strip().lower(), "5")
-        
+        # Fetch from Fyers via the unified history service (bucket-aligned cache
+        # key, single-flight, shared Redis rate limit, circuit breaker, no 429 retry).
+        from app.core.datetime_utils import now_ist
+        from app.services.fyers_history_service import fyers_history_service
+
         try:
-            now_ts = int(now_ist().timestamp())
             # Calculate lookback days based on interval
             if interval in ["1m", "2m", "3m", "5m"]:
                 days = max(1, lookback // 75)  # ~75 candles per day in 5m
@@ -302,26 +302,21 @@ class TradingDataService:
             else:
                 days = max(5, lookback)
 
-            result = await fyers_api_client.get_history(
-                symbol=symbol,
-                resolution=resolution,
-                start_ts=now_ts - days * 86400,
-                end_ts=now_ts,
-            )
+            result = await fyers_history_service.get_history(symbol, interval, days)
 
-            if isinstance(result, dict) and result.get("candles"):
-                candles = []
-                for c in result["candles"]:
-                    if len(c) >= 6:
-                        candles.append(CandleData(
-                            time=c[0],
-                            open=c[1],
-                            high=c[2],
-                            low=c[3],
-                            close=c[4],
-                            volume=c[5],
-                        ))
-                
+            candles = []
+            for c in result.candles or []:
+                if len(c) >= 6:
+                    candles.append(CandleData(
+                        time=c[0],
+                        open=c[1],
+                        high=c[2],
+                        low=c[3],
+                        close=c[4],
+                        volume=c[5],
+                    ))
+
+            if candles:
                 # Cache the result
                 self._candle_cache[cache_key] = candles
                 return candles[-lookback:]

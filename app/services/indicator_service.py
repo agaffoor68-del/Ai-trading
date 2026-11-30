@@ -95,28 +95,26 @@ async def fetch_candles(symbol: str, interval: str = "5m", limit: int = 300) -> 
     """
     interval = normalize_interval(interval)
     limit = max(20, min(int(limit), 1000))
-    resolution = RESOLUTION_BY_INTERVAL[interval]
 
-    from app.core.datetime_utils import now_ist
     from app.core.symbol_map import to_fyers
-    from app.services.fyers_api import fyers_api_client
+    from app.services.fyers_history_service import fyers_history_service
 
     fyers_symbol = to_fyers(symbol)
-    now = int(now_ist().timestamp())
-    start = now - _days_for(interval, limit) * _SECONDS_PER_DAY
+    days = max(1, _days_for(interval, limit))
     try:
-        result = await fyers_api_client.get_history(fyers_symbol, resolution, start, now)
+        # Route through the unified history service (bucket-aligned cache key,
+        # single-flight, shared Redis rate limit, circuit breaker, no 429 retry).
+        result = await fyers_history_service.get_history(fyers_symbol, interval, days)
+        raw_candles = result.candles
     except Exception as exc:  # provider/network failure must not 500 the API
         logger.error("get_history failed for %s: %s", fyers_symbol, exc)
         return []
 
-    if not isinstance(result, dict) or result.get("error") or not result.get("candles"):
-        if isinstance(result, dict) and result.get("error"):
-            logger.warning("Fyers error for %s: %s", fyers_symbol, result["error"])
+    if not raw_candles:
         return []
 
     candles: List[dict] = []
-    for row in result["candles"]:
+    for row in raw_candles:
         if len(row) < 5:
             continue
         candle = {

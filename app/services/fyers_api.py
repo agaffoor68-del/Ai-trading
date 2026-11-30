@@ -300,9 +300,10 @@ class FyersAPIClient:
             "cont_flag": "1",
         }
 
-        # FYERS answers 429 when the app rate limit is hit; only that and 5xx
-        # are worth retrying.  400/401/403 are deterministic and are returned
-        # immediately with the provider's own message.
+        # FYERS answers 429 (code 1015) when the app rate limit is hit; those
+        # must NEVER be retried here — retrying just amplifies the stampede into
+        # a full outage.  Transient 5xx / network errors are retried with backoff.
+        #  400/401/403 are deterministic and are returned immediately.
         last_error: Optional[Dict[str, Any]] = None
         for attempt in range(1, HISTORY_MAX_ATTEMPTS + 1):
             try:
@@ -352,9 +353,12 @@ class FyersAPIClient:
                         )
                         last_error = {
                             "error": msg,
-                            "status": 400 if resp.status in (200, 400) else 502,
+                            # Map upstream 429 -> 429 so the service can translate
+                            # it into FyersRateLimit instead of a generic 502;
+                            # deterministic client errors keep their own status.
+                            "status": 400 if resp.status == 400 else (429 if resp.status == 429 else 502),
                         }
-                        if resp.status in (429, 500, 502, 503, 504) and attempt < HISTORY_MAX_ATTEMPTS:
+                        if resp.status in (500, 502, 503, 504) and attempt < HISTORY_MAX_ATTEMPTS:
                             await asyncio.sleep(HISTORY_RETRY_BACKOFF * attempt)
                             continue
                         return last_error

@@ -48,6 +48,17 @@
 - [x] `frontend/app/layout.tsx` - `next/font/google` for Inter (body), Space Grotesk (display), JetBrains Mono (numeric). Metadata + `SidebarProvider` untouched.
 - [ ] 5 hardcoded text outliers still to change (listed in Next Step).
 
+### Phase 7: Fyers Rate-Limit Stampede Fix (Backend)
+- [x] **Diagnosed**: Fyers HTTP 429 (`code: 1015`) on `/data/history` under load; retry storm (~330-500ms apart) amplified it; exact-second `range_to` cache misses; per-process rate limiter; no single-flight; no circuit breaker; upstream 429 mapped to 502.
+- [x] **New**: `app/core/redis_client.py` - shared async Redis client from `settings.REDIS_URL`.
+- [x] **New**: `app/core/rate_limiter.py` - `RedisRateLimiter` token bucket via single atomic Lua script, shared across workers.
+- [x] **New**: `app/core/circuit_breaker.py` - `RedisCircuitBreaker` (async `is_open`/`record_failure`/`record_success`) with Redis state + TTL.
+- [x] **New**: `app/services/fyers_history_service.py` - `FyersHistoryService` with bucket-aligned cache keys, single-flight (`SET NX EX`), global Redis rate limiters (history 1.5 rps/burst 3, quotes 5 rps/burst 10), circuit breaker, stale-while-revalidate, `FyersRateLimit`/`CircuitOpen` exceptions.
+- [x] **Changed**: `app/services/fyers_api.py` - 429/1015 never retried; upstream 429 mapped to status 429.
+- [x] **Changed**: `app/api/v1/endpoints/market.py` - `/candles` now calls `fyers_history_service.get_history(symbol, interval, days)`; maps `FyersRateLimit` -> HTTP 429 + `Retry-After: 30`; `CircuitOpen` -> HTTP 503 + `Retry-After: 60`; no more 502 for upstream 429.
+- [x] **Changed**: `app/services/indicator_service.py` - `fetch_candles` routes through the unified history service (requested interval only).
+- [x] **Changed**: `app/services/trading_data_service.py` - `get_candles` routes through the unified history service.
+
 ## Partially Completed Tasks
 
 ### AI Pipeline Fix
@@ -127,6 +138,17 @@
   - Lines 1301-1303: Added risk/reward ratio computation
   - Line 1348: `risk_reward_ratio=risk_reward_val` in AISignalResponse
 
+### Fyers Rate-Limit Stampede Fix (this session):
+- `app/core/redis_client.py` - NEW shared async Redis client from `settings.REDIS_URL`
+- `app/core/rate_limiter.py` - REWRITTEN: `RedisRateLimiter` token bucket via single atomic Lua script, shared across workers
+- `app/core/circuit_breaker.py` - NEW: `RedisCircuitBreaker` (async `is_open`/`record_failure`/`record_success`) with Redis state + TTL
+- `app/services/fyers_history_service.py` - NEW: unified history service (bucket-aligned cache keys, single-flight `SET NX EX`, global Redis rate limiters, circuit breaker, stale-while-revalidate, `FyersRateLimit`/`CircuitOpen`)
+- `app/services/fyers_api.py` - CHANGED: 429/1015 never retried; upstream 429 mapped to status 429
+- `app/api/v1/endpoints/market.py` - CHANGED: `/candles` calls `fyers_history_service.get_history(symbol, interval, days)`; maps `FyersRateLimit` -> HTTP 429 + `Retry-After: 30`, `CircuitOpen` -> HTTP 503 + `Retry-After: 60`
+- `app/services/indicator_service.py` - CHANGED: `fetch_candles` routes through the unified history service
+- `app/services/trading_data_service.py` - CHANGED: `get_candles` routes through the unified history service
+- `tests/test_fyers_history.py` - CHANGED: no-retry-on-429 test, transient-5xx-retry test, service cache-key + unsupported-interval tests
+
 ### Frontend (this session):
 - `frontend/components/BrainAnimation.tsx` - rewritten animation loop onto `useFrame`; committed `19f2fab`
 - `frontend/components/TechnicalAnalysisPanel.tsx` - `react-chartjs-2` import removed, RSI chart implemented with `lightweight-charts`; **uncommitted**
@@ -189,19 +211,19 @@
 - **Status**: FIXED - endpoint includes `risk_reward_ratio` in AISignalResponse
 
 ## Current Working File
-- `frontend/tailwind.config.js` + `frontend/app/globals.css` + `frontend/app/layout.tsx` - crypto theme (committed `a62e3e0`)
+- Backend (this session): `app/services/fyers_history_service.py` + `app/core/redis_client.py` + `app/core/rate_limiter.py` + `app/core/circuit_breaker.py` - Fyers rate-limit stampede fix (in progress/completed)
+- Frontend (this session): `frontend/tailwind.config.js` + `frontend/app/globals.css` + `frontend/app/layout.tsx` - crypto theme (committed `a62e3e0`)
 - Previously: `frontend/components/TechnicalAnalysisPanel.tsx` - RSI chart via lightweight-charts (committed `a4dd077`)
 
 ## Exact Last Completed Step
-- Rewrote the 3 theme files, then verified: Tailwind CLI compiled `globals.css` -> exit 0, no warnings; a temporary probe file forced every `@layer components` rule to compile (all emitted, probe deleted); `text-neon-cyan` now emits `rgb(59 130 246)`; `tsc -p` on `app/layout.tsx` -> exit 0
-- Corrected an earlier misread: `.btn-primary` / `.input-field` / `.glass-card` were never broken by `@apply` - they have 0 `.tsx` usages and Tailwind tree-shakes them
-- Earlier: `TechnicalAnalysisPanel.tsx` (`a4dd077`), `BrainAnimation.tsx` (`19f2fab`)
+- Fyers rate-limit stampede fix: rewrote `app/core/redis_client.py`, `app/core/rate_limiter.py`, `app/core/circuit_breaker.py`, `app/services/fyers_history_service.py`; updated `app/services/fyers_api.py` (no 429 retry), `app/api/v1/endpoints/market.py` (/candles -> service, 429/503 mapping), `app/services/indicator_service.py` + `app/services/trading_data_service.py` (route through service); updated `tests/test_fyers_history.py`. All relevant pytest files pass (see Test Results).
 
 ## Exact Next Step
 1. Replace the 5 hardcoded text outliers: `AILearningCenter.tsx:41` (`text-gray-300`), `CandlestickChart.tsx:255` (`text-white/80`), `:311` and `:322` (`text-white/50`), `:330` (`text-white/60`) -> all to `text-text-secondary`
 2. Delete the dead `frontend/tailwind.config.ts` (shadowed by `.js`, never applied) - needs user approval
 3. Optionally run `cd frontend && npm run build` for a full Next.js build check (`tsc` alone has been run so far; `next/font/google` needs network)
 4. **Frontend integration**: Update `AISignalCard.tsx` to display actual backend data fields
+5. **Backend follow-ups**: add backend tests for the new Redis rate limiter / circuit breaker happy paths; run full backend suite (pre-existing failures in `test_brain_learning.py` / `test_strategies_api.py` / `test_learning_engine.py` unrelated to this fix remain)
 
 ## Important Architectural Decisions
 
