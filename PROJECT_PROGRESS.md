@@ -1,9 +1,11 @@
 # AI Trading Brain - End-to-End Functionality Project
 
+> **RESUME PROTOCOL**: read this file, then `git status` + `git log --oneline -5`, then read "Current Working File" and continue from "Exact Next Step". Never redo "Completed Tasks".
+
 ## Project Status
-**Current Phase**: AI pipeline fixed - endpoint returning data, awaiting frontend integration  
-**Last Updated**: 2026-11-28  
-**Critical Issue**: FIXED - AI signals endpoint now returns HTTP 200 with actual analysis data
+**Current Phase**: Vercel build blockers cleared - both frontend components type-check clean, awaiting commit of TechnicalAnalysisPanel  
+**Last Updated**: 2026-11-30  
+**Critical Issue**: FIXED - AI signals endpoint returns HTTP 200; BrainAnimation and TechnicalAnalysisPanel compile with zero TypeScript errors
 
 ## Completed Tasks
 
@@ -34,6 +36,10 @@
 - [x] Created test scripts to verify AI signals endpoint
 - [x] Confirmed import smoke tests pass (all modules import cleanly)
 - [x] Verified the full endpoint now returns valid JSON responses
+
+### Phase 5: Vercel Frontend Build Fixes
+- [x] `frontend/components/BrainAnimation.tsx` - fixed unbalanced brackets (line 267 `}` must be `});`; 3 blocks closed `if` with `});` instead of `} else {`), undefined `controls`, invalid `<sphere>` R3F element, unattached `canvasRef`, SSR-unsafe `navigator` read. Loop moved into `useFrame`, geometry into `useMemo`. Committed `19f2fab`, pushed.
+- [x] `frontend/components/TechnicalAnalysisPanel.tsx` - removed dead `react-chartjs-2` import (JSX used neither recharts nor chart.js), implemented the RSI chart with `lightweight-charts` (already installed), fixed MACD math, broken BB-width template string, empty Support/Resistance, unguarded volume access. **Uncommitted.**
 
 ## Partially Completed Tasks
 
@@ -114,6 +120,11 @@
   - Lines 1301-1303: Added risk/reward ratio computation
   - Line 1348: `risk_reward_ratio=risk_reward_val` in AISignalResponse
 
+### Frontend (this session):
+- `frontend/components/BrainAnimation.tsx` - rewritten animation loop onto `useFrame`; committed `19f2fab`
+- `frontend/components/TechnicalAnalysisPanel.tsx` - `react-chartjs-2` import removed, RSI chart implemented with `lightweight-charts`; **uncommitted**
+- `PROJECT_PROGRESS.md` - updated
+
 ### Verified Working:
 - `/api/v1/market/ai/signals?symbols=NIFTY` returns HTTP 200 with valid JSON
 - Response includes: signal, confidence, rsi, price, timestamp, data_available, candles, as_of, regime, supporting_indicators, conflicting_indicators, reason, risk_reward_ratio
@@ -132,6 +143,11 @@
 ### Import Smoke Tests:
 - [x] All modules import cleanly (100% pass)
 - [x] No missing dependencies or phantom imports
+
+### Frontend Type-Checks (strict, `jsx: preserve`, `@/*` paths):
+- [x] `components/BrainAnimation.tsx` -> exit 0, zero errors
+- [x] `components/TechnicalAnalysisPanel.tsx` -> exit 0, zero errors
+- [ ] Full `npm run build` / `next build` NOT yet run
 
 ## Known Blockers
 
@@ -160,20 +176,20 @@
 - **Status**: FIXED - endpoint includes `risk_reward_ratio` in AISignalResponse
 
 ## Current Working File
-- `app/api/v1/endpoints/market.py` - AI signals endpoint, now functional
+- `frontend/components/TechnicalAnalysisPanel.tsx` - RSI chart via lightweight-charts, indicators computed in `useMemo` (uncommitted)
+- Previously: `app/api/v1/endpoints/market.py` - AI signals endpoint, now functional
 
 ## Exact Last Completed Step
-- Fixed all pipeline issues in `app/api/v1/endpoints/market.py`
-- Verified `/api/v1/market/ai/signals` endpoint returns HTTP 200 with valid AI signal data
-- Confirmed NO_TRADE logic works correctly when conditions don't justify a signal
-- Confirmed signal generation works when market conditions meet criteria
+- Ran `tsc -p` (focused temp config, deleted afterwards) on `frontend/components/TechnicalAnalysisPanel.tsx` -> **exit 0, zero errors**
+- Confirmed the file was in the compilation program (`--listFiles`) and that no file imports `react-chartjs-2`, `recharts` or `chart.js`
+- Earlier this session: `BrainAnimation.tsx` fixed, type-checked and pushed as `19f2fab`
+- (Before that) Fixed all pipeline issues in `app/api/v1/endpoints/market.py`; `/api/v1/market/ai/signals` returns HTTP 200
 
 ## Exact Next Step
-1. **Frontend integration**: Update `frontend/lib/hooks.ts` `useAISignals` hook to consume the now-working backend endpoint
-2. **Update AISignalCard component** at `frontend/components/AISignalCard.tsx` to display actual backend data fields
-3. **Update DashboardLayout** to ensure AI panel displays correctly
+1. Commit `frontend/components/TechnicalAnalysisPanel.tsx` and push to `origin/main` (awaiting user request)
+2. Optionally run `cd frontend && npm run build` for a full Next.js build check (`tsc` alone has been run so far)
+3. **Frontend integration**: Update `AISignalCard.tsx` to display actual backend data fields
 4. **Test end-to-end**: Refresh page and verify AI panel populated with genuine analysis
-5. **Verify refresh behavior**: Ensure panel doesn't permanently empty on refresh
 
 ## Important Architectural Decisions
 
@@ -200,7 +216,8 @@
 ## Deployment Commit Details
 
 ### Current Branch: main
-### Latest Commit: ddeb72d - Fix Vercel production build JSX/TypeScript errors
+### Latest Commit: 19f2fab - Fix BrainAnimation syntax errors and drive pulses from useFrame
+### Pending Commit: TechnicalAnalysisPanel.tsx (chart import fix) + PROJECT_PROGRESS.md
 ### Next Commit: Will fix frontend AI panel integration after backend pipeline fix
 
 ### Deployment Commands:
