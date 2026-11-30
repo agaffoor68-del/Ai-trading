@@ -1,15 +1,380 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Canvas } from "@react-three/fiber";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import { useAISignals, useMarketQuotes, useMarketStatus, useFyersStatus } from "@/lib/hooks";
+import { useAISignals, useMarketQuotes, useMarketStatus } from "@/lib/hooks";
 
 // Realistic 3D Human Brain with Neural Electrical Activity
 // Optimized for trading command center - GPU-friendly, device-aware, accessible
-// Features: rotating brain, neural connections, electrical pulses, market data transmission,
-// AI analysis activation, signal generation, order execution effects
+// Features: rotating brain, neural connections, electrical pulses, market data
+// transmission, AI analysis activation, signal generation.
+
+const NEURAL_COLOR = "#00F0FF";
+const ANALYSIS_COLOR = "#A855F7";
+const SIGNAL_COLOR = "#00FF66";
+
+type SignalLike = {
+  signal?: string;
+  timestamp?: string | Date;
+};
+
+type QuoteLike = {
+  updated_at?: string;
+};
+
+type Pulse = {
+  active: boolean;
+  progress: number;
+};
+
+type NeuronSeed = {
+  position: [number, number, number];
+  baseOpacity: number;
+  pulsePhase: number;
+};
+
+type BrainSceneProps = {
+  speed: number;
+  reducedMotion: boolean;
+  aiActive: boolean;
+  marketOpen: boolean;
+  particleCount: number;
+  useReducedQuality: boolean;
+  signals: SignalLike[];
+  quotes: Record<string, QuoteLike>;
+  isFyersConnected: boolean;
+};
+
+/** Advance a pulse by a fixed amount, resetting it when it completes. */
+function advancePulse(pulse: Pulse, amount: number) {
+  if (!pulse.active) return;
+  pulse.progress += amount;
+  if (pulse.progress >= 1) {
+    pulse.active = false;
+    pulse.progress = 0;
+  }
+}
+
+/**
+ * Evenly distribute `count` points on a sphere using the golden angle so the
+ * cloud never clumps and stays stable between renders.
+ */
+function buildNeuralCloud(count: number, radius = 2.05, jitter = 0.4): THREE.Vector3[] {
+  const points: THREE.Vector3[] = [];
+  const goldenAngle = 2.399963229728653;
+
+  for (let i = 0; i < count; i++) {
+    const y = 1 - (i / Math.max(1, count - 1)) * 2;
+    const ringRadius = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = i * goldenAngle;
+    const r = radius + Math.random() * jitter;
+
+    points.push(
+      new THREE.Vector3(
+        Math.cos(theta) * ringRadius * r,
+        y * r,
+        Math.sin(theta) * ringRadius * r
+      )
+    );
+  }
+
+  return points;
+}
+
+function toFloat32(points: THREE.Vector3[]): Float32Array {
+  const array = new Float32Array(points.length * 3);
+  points.forEach((point, index) => {
+    array[index * 3] = point.x;
+    array[index * 3 + 1] = point.y;
+    array[index * 3 + 2] = point.z;
+  });
+  return array;
+}
+
+/** Connect each point to its k nearest neighbours within maxDistance. */
+function buildConnections(
+  points: THREE.Vector3[],
+  k: number,
+  maxDistance: number
+): Float32Array {
+  const vertices: number[] = [];
+  const maxDistSq = maxDistance * maxDistance;
+
+  for (let i = 0; i < points.length; i++) {
+    const best: Array<{ index: number; distSq: number }> = [];
+
+    for (let j = i + 1; j < points.length; j++) {
+      const distSq = points[i].distanceToSquared(points[j]);
+      if (distSq > maxDistSq) continue;
+
+      if (best.length < k) {
+        best.push({ index: j, distSq });
+        best.sort((a, b) => a.distSq - b.distSq);
+      } else if (distSq < best[best.length - 1].distSq) {
+        best[best.length - 1] = { index: j, distSq };
+        best.sort((a, b) => a.distSq - b.distSq);
+      }
+    }
+
+    for (const { index } of best) {
+      const a = points[i];
+      const b = points[index];
+      vertices.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    }
+  }
+
+  return new Float32Array(vertices);
+}
+
+/**
+ * The animated scene. Lives inside <Canvas> so it can use useFrame, which is
+ * what drives every pulse instead of a manual requestAnimationFrame loop.
+ */
+function BrainScene({
+  speed,
+  reducedMotion,
+  aiActive,
+  marketOpen,
+  particleCount,
+  useReducedQuality,
+  signals,
+  quotes,
+  isFyersConnected,
+}: BrainSceneProps) {
+  const brainRef = useRef<THREE.Mesh>(null);
+  const neuralLinesRef = useRef<THREE.LineSegments>(null);
+  const synapseRef = useRef<THREE.LineSegments>(null);
+  const neuronRefs = useRef<Array<THREE.Mesh | null>>([]);
+
+  const pulses = useRef<Record<"market" | "analysis" | "signal" | "execution", Pulse>>({
+    market: { active: false, progress: 0 },
+    analysis: { active: false, progress: 0 },
+    signal: { active: false, progress: 0 },
+    execution: { active: false, progress: 0 },
+  });
+
+  const neuronCount = useReducedQuality ? 80 : 200;
+  const subdivisionLevel = useReducedQuality ? 3 : 4;
+
+  const { cloudPositions, linePositions, synapsePositions, neuronSeeds } = useMemo(() => {
+    const cloud = buildNeuralCloud(particleCount);
+    // Neurons sit on the brain surface so they read as cortical activity.
+    const neuronPoints = buildNeuralCloud(neuronCount, 2.02, 0.12);
+
+    const seeds: NeuronSeed[] = neuronPoints.map((point) => ({
+      position: [point.x, point.y, point.z],
+      baseOpacity: 0.18 + Math.random() * 0.35,
+      pulsePhase: Math.random() * Math.PI * 2,
+    }));
+
+    return {
+      cloudPositions: toFloat32(cloud),
+      linePositions: buildConnections(cloud, 2, 0.6),
+      synapsePositions: buildConnections(neuronPoints, 2, 0.9),
+      neuronSeeds: seeds,
+    };
+  }, [particleCount, neuronCount]);
+
+  useFrame((state, delta) => {
+    const speedMult = reducedMotion ? 0 : speed;
+    const elapsed = state.clock.elapsedTime;
+    const p = pulses.current;
+
+    // Continuous 360-degree rotation - core brain animation
+    if (brainRef.current) {
+      brainRef.current.rotation.y += 0.005 * speedMult;
+      brainRef.current.rotation.x += 0.002 * speedMult;
+    }
+
+    // Pulse progress (each pulse advanced exactly once per frame)
+    advancePulse(p.market, delta * 2.5 * speedMult);
+    advancePulse(p.analysis, delta * 2 * speedMult);
+    advancePulse(p.signal, delta * 4 * speedMult);
+    advancePulse(p.execution, delta * 5 * speedMult);
+
+    // ============= REAL-TIME EVENT CONNECTORS =============
+
+    // Market data transmission: live quotes arrive within the last 30s
+    if (!p.market.active && !reducedMotion) {
+      const hasRecentQuote = Object.values(quotes).some(
+        (quote) =>
+          quote.updated_at && Date.now() - new Date(quote.updated_at).getTime() < 30000
+      );
+      if (hasRecentQuote && isFyersConnected) {
+        p.market.active = true;
+        p.market.progress = 0;
+      }
+    }
+
+    // AI analysis activation: a fresh signal was produced in the last 60s
+    if (!p.analysis.active && !reducedMotion && signals.length > 0) {
+      const hasRecentSignal = signals.some(
+        (signal) =>
+          signal.timestamp && Date.now() - new Date(signal.timestamp).getTime() < 60000
+      );
+      if (hasRecentSignal) {
+        p.analysis.active = true;
+        p.analysis.progress = 0;
+      }
+    }
+
+    // Signal generation: a genuine (non-HOLD) AI signal is live
+    if (!p.signal.active && !reducedMotion) {
+      const hasLiveSignal = signals.some(
+        (signal) => signal.signal && signal.signal !== "HOLD"
+      );
+      if (hasLiveSignal) {
+        p.signal.active = true;
+        p.signal.progress = 0;
+      }
+    }
+
+    // ============= NEURAL ACTIVATION VISUALIZATION =============
+    // One pass per neuron: continuous breathing plus the active event tint.
+    neuronRefs.current.forEach((neuron, index) => {
+      if (!neuron) return;
+      const seed = neuronSeeds[index];
+      if (!seed) return;
+
+      const material = neuron.material as THREE.MeshBasicMaterial;
+      const timeFactor = elapsed * 0.4 + seed.pulsePhase;
+
+      let color = NEURAL_COLOR;
+      let opacity = seed.baseOpacity + Math.sin(timeFactor * 1.2 + index) * 0.1;
+      let boost = 1;
+
+      if (p.signal.active) {
+        color = SIGNAL_COLOR;
+        opacity = Math.min(1, seed.baseOpacity + 0.4);
+        boost = 1.35;
+      } else if (p.analysis.active) {
+        color = ANALYSIS_COLOR;
+        opacity = Math.min(1, seed.baseOpacity + 0.35);
+        boost = 1.25;
+      } else if (p.market.active) {
+        color = NEURAL_COLOR;
+        opacity = Math.min(1, seed.baseOpacity + 0.4);
+        boost = 1.3;
+      }
+
+      material.color.set(color);
+      material.opacity = THREE.MathUtils.clamp(opacity, 0.08, 1);
+      neuron.scale.set(
+        (1 + Math.sin(timeFactor) * 0.08) * boost,
+        (1 + Math.cos(timeFactor * 0.9) * 0.08) * boost,
+        (1 + Math.sin(timeFactor * 1.15) * 0.08) * boost
+      );
+    });
+
+    // ============= ROTATE NEURAL LINES SLOWLY =============
+    if (neuralLinesRef.current) {
+      neuralLinesRef.current.rotation.y += 0.0005 * speedMult;
+      neuralLinesRef.current.rotation.x += 0.0003 * speedMult;
+    }
+    if (synapseRef.current) {
+      synapseRef.current.rotation.y += 0.0005 * speedMult;
+      synapseRef.current.rotation.x += 0.0003 * speedMult;
+    }
+  });
+
+  return (
+    <>
+      {/* Brain mesh - the central realistic 3D human brain */}
+      <mesh ref={brainRef} rotation={[0.2, 0.2, 0]}>
+        <icosahedronGeometry args={[2, subdivisionLevel]} />
+        <meshStandardMaterial color="#ffd1a8" roughness={0.4} metalness={0.05} />
+      </mesh>
+
+      {/* Neural connection points distributed in 3D space */}
+      <points>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[cloudPositions, 3]} />
+        </bufferGeometry>
+        <pointsMaterial
+          color={NEURAL_COLOR}
+          size={0.045}
+          sizeAttenuation
+          transparent
+          opacity={0.55}
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </points>
+
+      {/* Neural pathways between neighbouring points */}
+      <lineSegments ref={neuralLinesRef}>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[linePositions, 3]} />
+        </bufferGeometry>
+        <lineBasicMaterial
+          color={NEURAL_COLOR}
+          transparent
+          opacity={0.14}
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </lineSegments>
+
+      {/* Synapses between active cortical neurons */}
+      <lineSegments ref={synapseRef}>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[synapsePositions, 3]} />
+        </bufferGeometry>
+        <lineBasicMaterial
+          color={NEURAL_COLOR}
+          transparent
+          opacity={0.2}
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </lineSegments>
+
+      {/* Active neurons - tinted and scaled by the pulses in useFrame */}
+      {neuronSeeds.map((seed, index) => (
+        <mesh
+          key={index}
+          position={seed.position}
+          ref={(element) => {
+            neuronRefs.current[index] = element;
+          }}
+        >
+          <sphereGeometry args={[0.055, 8, 8]} />
+          <meshBasicMaterial
+            color={NEURAL_COLOR}
+            transparent
+            opacity={seed.baseOpacity}
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+          />
+        </mesh>
+      ))}
+
+      {/* Market data ring - cyan while the market is open */}
+      {marketOpen && (
+        <mesh rotation={[0, 0.6, 0]}>
+          <torusGeometry args={[2.35, 0.02, 8, 64]} />
+          <meshBasicMaterial
+            color={NEURAL_COLOR}
+            transparent
+            opacity={0.35}
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+          />
+        </mesh>
+      )}
+
+      {/* AI analysis shell - violet while the AI is active */}
+      {aiActive && (
+        <mesh rotation={[0.4, 0, 0.2]}>
+          <icosahedronGeometry args={[2.55, 1]} />
+          <meshBasicMaterial color={ANALYSIS_COLOR} wireframe transparent opacity={0.12} />
+        </mesh>
+      )}
+    </>
+  );
+}
 
 export function BrainAnimation({
   className,
@@ -22,374 +387,30 @@ export function BrainAnimation({
   aiActive?: boolean;
   reducedMotion?: boolean;
 }) {
-  const { signals, isLoading, isError, error, isFyersNotConnected, isFyersConnected } = useAISignals();
-  const { quotes, isLoading: quotesLoading } = useMarketQuotes([
-    "NSE:NIFTY50-INDEX",
-    "NSE:NIFTYBANK-INDEX",
-  ]);
+  const { signals, isFyersConnected } = useAISignals();
+  const { quotes } = useMarketQuotes(["NSE:NIFTY50-INDEX", "NSE:NIFTYBANK-INDEX"]);
   const { status: marketStatus } = useMarketStatus();
-  const { status: fyersStatus } = useFyersStatus();
 
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [neuralActivity, setNeuralActivity] = useState({
-    marketDataPulse: 0,
-    analysisPulse: 0,
-    signalPulse: 0,
-    executionPulse: 0,
-  });
+  // Device capability is only known in the browser, so it is resolved after
+  // mount to keep the server-rendered markup stable.
+  const [isMobile, setIsMobile] = useState(false);
 
-  // Determine particle count based on device capability
-  const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
-    navigator.userAgent
-  );
+  useEffect(() => {
+    setIsMobile(
+      /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+        navigator.userAgent
+      )
+    );
+  }, []);
+
   const particleCount = isMobile ? 300 : 600;
   const useReducedQuality = isMobile || reducedMotion;
 
-  useEffect(() => {
-    // Only proceed if canvas is available
-    if (!canvasRef.current) return;
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(
-      60,
-      canvasRef.current.clientWidth / canvasRef.current.clientHeight,
-      0.1,
-      1000
-    );
-    camera.position.set(0, 0, 8);
-
-    const renderer = new THREE.WebGLRenderer({
-      canvas: canvasRef.current,
-      antialias: !useReducedQuality,
-      alpha: true,
-    });
-    
-    // Adaptive quality: lower pixel ratio on mobile
-    const pixelRatio = Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2);
-    renderer.setPixelRatio(pixelRatio);
-    
-    renderer.setSize(canvasRef.current.clientWidth, canvasRef.current.clientHeight);
-
-    // ============= 3D BRAIN MODEL =============
-    
-    // Create optimized brain geometry - icosphere with 4 subdivisions
-    // Lower subdivision on mobile for performance
-    const subdivisionLevel = useReducedQuality ? 3 : 4;
-    const brainGeometry = new THREE.IcosahedronGeometry(2, subdivisionLevel);
-    
-    // Brain material - realistic brain color (pinkish-gray like real brain)
-    const brainMaterial = new THREE.MeshStandardMaterial({
-      color: '#ffd1a8',
-      roughness: 0.4,
-      metalness: 0.05,
-    });
-
-    const brainMesh = new THREE.Mesh(brainGeometry, brainMaterial);
-    brainMesh.name = "brain";
-    brainMesh.rotation.y = 0.2;
-    scene.add(brainMesh);
-
-    // ============= NEURAL PATHWAYS (internal white matter connections) =============
-    
-    // Create neural connection points distributed on a sphere
-    const neuralPoints = [];
-    
-    for (let i = 0; i < particleCount; i++) {
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      const radius = 2 + Math.random() * 0.5;
-      const point = new THREE.Vector3();
-      point.x = radius * Math.sin(phi) * Math.cos(theta);
-      point.y = radius * Math.sin(phi) * Math.sin(theta);
-      point.z = radius * Math.cos(phi);
-      neuralPoints.push(point);
-    }
-    
-    // Create line geometry for neural connections
-    const lineGeometry = new THREE.BufferGeometry();
-    const linePositions = new Float32Array(particleCount * 3);
-    for (let i = 0; i < particleCount; i++) {
-      linePositions[i * 3] = neuralPoints[i].x;
-      linePositions[i * 3 + 1] = neuralPoints[i].y;
-      linePositions[i * 3 + 2] = neuralPoints[i].z;
-    }
-    lineGeometry.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
-    
-    // Glowing cyan neural lines - subtle internal connections
-    // Use thinner lines on mobile for performance
-    const lineWidth = useReducedQuality ? 0.5 : 1;
-    const lineMaterial = new THREE.LineBasicMaterial({
-      color: '#00F0FF',
-      linewidth: lineWidth,
-      transparent: true,
-      opacity: useReducedQuality ? 0.15 : 0.2,
-    });
-    
-    const neuralLines = new THREE.Line(lineGeometry, lineMaterial);
-    scene.add(neuralLines);
-
-    // ============= ACTIVE NEURONS (firing points) =============
-    
-    const neuronGeometry = new THREE.SphereGeometry(0.08, 8, 8);
-    const activeNeurons: THREE.Mesh[] = [];
-    
-    // Create neurons - fewer on mobile for performance
-    const neuronCount = useReducedQuality ? 80 : 200;
-    
-    for (let i = 0; i < neuronCount; i++) {
-      const idx = Math.floor(Math.random() * neuralPoints.length);
-      const pos = neuralPoints[idx].clone();
-      const neuronMaterial = new THREE.MeshBasicMaterial({
-        color: '#00F0FF',
-        transparent: true,
-        opacity: 0.25,
-      });
-      const neuron = new THREE.Mesh(neuronGeometry, neuronMaterial);
-      neuron.position.copy(pos);
-      neuron.userData = { 
-        baseOpacity: 0.25, 
-        pulsePhase: Math.random() * Math.PI * 2,
-        id: i,
-        active: false,
-        type: "background" 
-      };
-      activeNeurons.push(neuron);
-      scene.add(neuron);
-    }
-
-    // ============= GLYNING SYNAPTIC CONNECTIONS =============
-    
-    // Simplified: fewer synaptic connections on mobile
-    const synapseCount = useReducedQuality ? 20 : 50;
-    const synapsePositions = new Float32Array(synapseCount * 3);
-    for (let i = 0; i < synapseCount; i++) {
-      const i1 = Math.floor(Math.random() * neuralPoints.length);
-      const i2 = Math.floor(Math.random() * neuralPoints.length);
-      const p1 = neuralPoints[i1];
-      const p2 = neuralPoints[i2];
-      // Position at midpoint of connection
-      synapsePositions[i * 3] = (p1.x + p2.x) / 2;
-      synapsePositions[i * 3 + 1] = (p1.y + p2.y) / 2;
-      synapsePositions[i * 3 + 2] = (p1.z + p2.z) / 2;
-    }
-    
-    const synapseGeometry = new THREE.BufferGeometry();
-    synapseGeometry.setAttribute('position', new THREE.BufferAttribute(synapsePositions, 3));
-    
-    const synapseMaterial = new THREE.LineBasicMaterial({
-      color: '#A855F7',
-      linewidth: 1,
-      transparent: true,
-      opacity: 0.3,
-    });
-    
-    const synapticConnections = new THREE.Line(synapseGeometry, synapseMaterial);
-    scene.add(synapticConnections);
-
-    // ============= ELECTRICAL PULSE SYSTEMS =============
-
-    // Pulse system: market data → brain (cyan wave)
-    const marketPulse = {
-      active: false,
-      progress: 0,
-    };
-
-    // Pulse system: AI analysis → brain illumination change (violet)
-    const analysisPulse = {
-      active: false,
-      progress: 0,
-    };
-
-    // Pulse system: signal generation → distinct green pulse
-    const signalPulse = {
-      active: false,
-      progress: 0,
-    };
-
-    // Pulse system: order execution → powerful golden-red effect
-    const executionPulse = {
-      active: false,
-      progress: 0,
-    };
-
-    const clock = new THREE.Clock();
-
-    function animate() {
-      requestAnimationFrame(animate);
-
-      const delta = clock.getDelta();
-      const time = clock.getElapsedTime();
-      const speedMult = reducedMotion ? 0 : speed;
-
-      // Continuous 360-degree rotation - core brain animation
-      brainMesh.rotation.y += 0.005 * speedMult;
-      brainMesh.rotation.x += 0.002 * speedMult;
-
-      // ============= NEURAL ACTIVITY BASED ON REAL EVENTS =============
-
-      // Update neuron activity - subtle continuous pulsing
-      activeNeurons.forEach((neuron, i) => {
-        const phase = neuron.userData.pulsePhase;
-        const timeFactor = time * 0.4 + phase;
-        
-        // Subtle continuous pulsing for background activity
-        neuron.scale.set(
-          1 + Math.sin(timeFactor) * 0.08,
-          1 + Math.cos(timeFactor * 0.9) * 0.08,
-          1 + Math.sin(timeFactor * 1.15) * 0.08
-        );
-        ;(neuron.material as THREE.MeshBasicMaterial).opacity = neuron.userData.baseOpacity + Math.sin(timeFactor * 1.2 + i) * 0.1;
-      });
-
-      // Update pulse progress
-      if (marketPulse.active) {
-        marketPulse.progress += delta * 2.5 * speedMult;
-        if (marketPulse.progress >= 1) {
-          marketPulse.active = false;
-          marketPulse.progress = 0;
-        }
-      }
-
-      if (analysisPulse.active) {
-        analysisPulse.progress += delta * 2 * speedMult;
-        if (analysisPulse.progress >= 1) {
-          analysisPulse.active = false;
-          analysisPulse.progress = 0;
-        }
-      }
-
-      activeNeurons.forEach((neuron) => {
-        signalPulse.progress += delta * 4 * speedMult;
-        if (signalPulse.progress >= 1) {
-          signalPulse.active = false;
-          signalPulse.progress = 0;
-        }
-      }
-
-      if (executionPulse.active) {
-        executionPulse.progress += delta * 5 * speedMult;
-        if (executionPulse.progress >= 1) {
-          executionPulse.active = false;
-          executionPulse.progress = 0;
-        }
-      }
-
-      // ============= REAL-TIME EVENT CONNECTORS =============
-
-      // Market data transmission: when live quotes arrive, activate market data pulse
-      if (quotes && Object.keys(quotes).length > 0 && !marketPulse.active) {
-        const hasRecentData = Object.values(quotes).some(
-          (q) => q.updated_at && Date.now() - new Date(q.updated_at).getTime() < 30000
-        );
-        if (hasRecentData && isFyersConnected === true) {
-          marketPulse.active = true;
-          marketPulse.progress = 0;
-        }
-      }
-
-      // AI analysis activation: when AI signals are generated from analysis
-      if (signals && signals.length > 0 && !analysisPulse.active && !reducedMotion) {
-        const hasRecentSignal = signals.some(
-          (s: { timestamp: Date }) => s.timestamp && Date.now() - new Date(s.timestamp).getTime() < 60000
-        );
-        if (hasRecentSignal) {
-          analysisPulse.active = true;
-          analysisPulse.progress = 0;
-        }
-      }
-
-      // Signal generation: when a genuine AI signal is produced (non-HOLD)
-      if (signals && signals.length > 0 && !signalPulse.active && !reducedMotion) {
-        const nonHoldSignals = signals.filter((s: { signal: string }) => s.signal && s.signal !== "HOLD");
-        if (nonHoldSignals.length > 0) {
-          // Trigger signal pulse when new non-HOLD signal appears
-          signalPulse.active = true;
-          signalPulse.progress = 0;
-        }
-      }
-
-      // ============= NEURAL ACTIVATION VISUALIZATION =============
-
-      // When market data pulse is active, specific neuron regions illuminate
-      // Market data pulse illumination
-      const marketPulseIntensity = marketPulse.active ? 1 : 0;
-      activeNeurons.forEach((neuron) => {
-        if (marketPulse.active) {
-          // Brighten neurons for market data flow - cyan
-          ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.min(1, neuron.userData.baseOpacity + 0.4 * marketPulseIntensity);
-          ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00F0FF');
-          neuron.scale.set(1.3 * marketPulseIntensity, 1.3 * marketPulseIntensity, 1.3 * marketPulseIntensity);
-        });
-          // Reset to normal when no market data pulse
-          ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.max(0.1, neuron.userData.baseOpacity);
-          ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00F0FF');
-          neuron.scale.set(1, 1, 1);
-        }
-      });
-
-      // When AI analysis pulse is active, violet illumination
-      if (analysisPulse.active) {
-        activeNeurons.forEach((neuron) => {
-          ;(neuron.material as THREE.MeshBasicMaterial).color.set('#A855F7');
-          ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.min(1, neuron.userData.baseOpacity + 0.35);
-        });
-      });
-        // Reset to cyan when no analysis pulse
-        activeNeurons.forEach((neuron) => {
-          ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00F0FF');
-        });
-      }
-
-      // When signal pulse is active, green burst
-      activeNeurons.forEach((neuron) => {
-        // Neurons glow green for signal generation
-        ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00FF66');
-  ;(neuron.material as THREE.MeshBasicMaterial).opacity = Math.min(1, neuron.userData.baseOpacity + 0.4);
-      });
-        // Reset to cyan when no signal pulse
-        activeNeurons.forEach((neuron) => {
-          ;(neuron.material as THREE.MeshBasicMaterial).color.set('#00F0FF');
-        });
-      }
-
-      // ============= ROTATE NEURAL LINES SLOWLY =============
-      neuralLines.rotation.y += 0.0005;
-      neuralLines.rotation.x += 0.0003;
-
-      // ============= RENDER =============
-      
-      renderer.render(scene, camera);
-    }
-
-    animate();
-
-    // ============= INTERACTION: ZOOM & ROTATE =============
-    
-    // Resize handler with adaptive quality
-    window.addEventListener('resize', () => {
-      const width = canvasRef.current.clientWidth;
-      const height = canvasRef.current.clientHeight;
-      renderer.setSize(width, height);
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
-      
-      // Recalculate pixel ratio on resize
-      const newPixelRatio = Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2);
-      renderer.setPixelRatio(newPixelRatio);
-    });
-
-    // Cleanup on unmount
-    return () => {
-      renderer.dispose();
-      controls.dispose();
-      window.removeEventListener('resize', () => {});
-    };
-  }, [aiActive, reducedMotion, speed, signals, quotes, marketStatus, fyersStatus, isMobile, useReducedQuality]);
-
-  // Render the canvas container
   return (
     <div
       className={className}
+      role="img"
+      aria-label="3D brain showing live market data and AI signal activity"
       style={{
         width: "100%",
         height: "420px",
@@ -402,88 +423,32 @@ export function BrainAnimation({
       }}
     >
       <Canvas
-        style={{
-          width: "100%",
-          height: "100%",
-        }}
-        camera={{ position: [0, 0, 10], fov: 60 }}
+        camera={{ position: [0, 0, 8], fov: 60 }}
+        dpr={[1, isMobile ? 1.5 : 2]}
+        gl={{ antialias: !useReducedQuality, alpha: true }}
+        style={{ width: "100%", height: "100%" }}
       >
         <ambientLight intensity={0.6} color="#ffffff" />
         <directionalLight position={[10, 10, 10]} intensity={0.8} color="#ffffff" />
         <directionalLight position={[-10, -10, -10]} intensity={0.5} color="#ffffff" />
-        <OrbitControls enableDamping={true} dampingFactor={0.05} enableZoom={true} enablePan={false} />
+        <OrbitControls
+          enableDamping
+          dampingFactor={0.05}
+          enableZoom
+          enablePan={false}
+        />
 
-        {/* Brain mesh - the central realistic 3D human brain */}
-        <mesh rotation-y={0.01 * speed} rotation-x={0.005 * speed} receiveShadow>
-          <sphereGeometry args={[2, 32, 32]} />
-          <meshStandardMaterial color="#ffd1a8" roughness={0.3} metalness={0.1} />
-        </mesh>
-
-        {/* Neural connection points distributed in 3D space */}
-        <group>
-          {Array.from({ length: particleCount }).map((_, i) => (
-            <sphere
-              key={i}
-              position={[
-                (Math.random() - 0.5) * 4,
-                (Math.random() - 0.5) * 4,
-                (Math.random() - 0.5) * 4,
-              ]}
-              args={[0.1, useReducedQuality ? 4 : 5, useReducedQuality ? 4 : 5]}
-              color="#00F0FF"
-              opacity={useReducedQuality ? 0.2 : 0.3}
-              style={{
-                animation: `pulse-glow 2s ease-in-out infinite ${(i * 0.01) % 2}s`,
-                filter: "blur(1px)",
-              }}
-            />
-          ))}
-        </group>
-
-        {/* Market data electrical wave - cyan when live market data arrives */}
-        {marketStatus?.is_open && (
-          <mesh position={[0, 0, 0]} rotation-y={Math.random() * Math.PI}>
-            <torusGeometry args={[0.5, 0.2, 16, 32]} />
-            <meshStandardMaterial
-              color="#00F0FF"
-              opacity={0.3}
-              transparent={true}
-              depthTest={false}
-              depthWrite={false}
-            />
-          </mesh>
-        )}
-
-        {/* AI analysis activation - violet when AI is analyzing */}
-        {aiActive && (
-          <mesh position={[0, 0, 0]} rotation-y={Math.random() * Math.PI}>
-            <icosahedronGeometry args={[1.8, 3]} />
-            <meshStandardMaterial
-              color="#A855F7"
-              opacity={0.3}
-              transparent={true}
-              depthTest={false}
-              depthWrite={false}
-            />
-          </mesh>
-        )}
-
-        {/* Signal generation pulse - green when AI generates a signal */}
-        {signals && signals.length > 0 && (
-          <mesh position={[0, 0, 0]} rotation-y={Math.random() * Math.PI}>
-            <torusGeometry args={[0.3, 0.2, 16, 32]} />
-            <meshStandardMaterial
-              color="#00FF66"
-              opacity={0.4}
-              transparent={true}
-              depthTest={false}
-              depthWrite={false}
-            />
-          </mesh>
-        )}
-
-        {/* Order execution - golden-red when order is confirmed executed */}
-        {/* This would trigger on actual broker confirmation, not on button click */}
+        <BrainScene
+          speed={speed}
+          reducedMotion={reducedMotion}
+          aiActive={aiActive}
+          marketOpen={Boolean(marketStatus?.is_open)}
+          particleCount={particleCount}
+          useReducedQuality={useReducedQuality}
+          signals={signals}
+          quotes={quotes}
+          isFyersConnected={isFyersConnected}
+        />
       </Canvas>
     </div>
   );
