@@ -257,9 +257,13 @@
 ## Deployment Commit Details
 
 ### Current Branch: main
-### Latest Commit: a62e3e0 - Overhaul UI theme to crypto platform palette
+### Latest Commit: a0dd490 - Fix Fyers API rate-limit stampede: bucket-aligned cache keys, single-flight, Redis rate limiter, circuit breaker, no-429 retry
 ### Pending Commit: none
 ### Next Commit: Will fix frontend AI panel integration after backend pipeline fix
+
+### Session Checkpoint (FYERS RATE-LIMIT FIX)
+- User asked to push changes to github; commit `a0dd490` pushed to `origin/main` (now in sync, HEAD == origin/main).
+- Commit included 19 files (fix + progress file); working tree clean except untracked `.harness/` runtime dir.
 
 ### Deployment Commands:
 - Backend: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
