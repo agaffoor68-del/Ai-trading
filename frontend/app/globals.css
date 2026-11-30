@@ -4,25 +4,26 @@
 
 @layer base {
   :root {
-    --background: 0 0% 0%;
+    /* Crypto platform theme - deep navy/black + neon purple + electric blue */
+    --background: 228 30% 6%; /* #0B0E14 */
     --foreground: 0 0% 100%;
-    --card: 4 4% 4%;
+    --card: 230 24% 10%;
     --card-foreground: 0 0% 100%;
-    --popover: 4 4% 4%;
+    --popover: 230 24% 10%;
     --popover-foreground: 0 0% 100%;
-    --primary: 180 100% 50%;
-    --primary-foreground: 0 0% 0%;
-    --secondary: 240 5% 10%;
+    --primary: 258 90% 66%; /* #8B5CF6 */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 230 20% 14%;
     --secondary-foreground: 0 0% 100%;
-    --muted: 240 5% 10%;
-    --muted-foreground: 240 5% 42%;
-    --accent: 240 5% 15%;
+    --muted: 230 20% 14%;
+    --muted-foreground: 240 5% 65%; /* #A1A1AA - was 42%, the "faded text" culprit */
+    --accent: 230 20% 16%;
     --accent-foreground: 0 0% 100%;
-    --destructive: 0 84% 60%;
+    --destructive: 350 89% 60%;
     --destructive-foreground: 0 0% 100%;
-    --border: 180 10% 15%;
-    --input: 240 5% 15%;
-    --ring: 180 100% 50%;
+    --border: 258 30% 24%;
+    --input: 230 20% 16%;
+    --ring: 258 90% 66%;
     --radius: 0.75rem;
   }
 
@@ -30,19 +31,69 @@
     @apply border-glow-border;
   }
 
-  body {
-    @apply bg-true-black text-white antialiased;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-  }
-
   html {
     scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-crypto-bg text-white antialiased font-sans;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-image: radial-gradient(
+      1000px 500px at 50% -10%,
+      rgba(139, 92, 246, 0.16),
+      transparent 70%
+    );
+    background-repeat: no-repeat;
+    background-attachment: fixed;
+    min-height: 100vh;
+  }
+
+  ::selection {
+    background-color: rgba(139, 92, 246, 0.35);
+    color: #ffffff;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgba(139, 92, 246, 0.6);
+    outline-offset: 2px;
+  }
+
+  /* ---- Scrollbar: purple thumb on deep navy ---- */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #8b5cf6 #0b0e14;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #0b0e14;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: linear-gradient(180deg, #8b5cf6 0%, #3b82f6 100%);
+    border-radius: 999px;
+    border: 2px solid #0b0e14;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #a78bfa;
+  }
+
+  ::-webkit-scrollbar-corner {
+    background: #0b0e14;
   }
 }
 
 @layer components {
   .glass {
     @apply bg-card-bg/80 backdrop-blur-xl border border-glow-border;
+    box-shadow:
+      0 8px 32px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.04);
   }
 
   .glass-card {
@@ -50,23 +101,23 @@
   }
 
   .btn-primary {
-    @apply px-6 py-3 rounded-xl bg-gradient-to-r from-neon-cyan to-neon-purple text-true-black font-bold transition-all duration-300 shadow-glow-cyan hover:opacity-90 hover:shadow-glow-cyan/50;
+    @apply px-6 py-3 rounded-xl bg-gradient-to-r from-neon-purple to-accent-electric-blue text-white font-bold transition-all duration-300 shadow-glow-purple hover:shadow-glow-purple hover:brightness-110;
   }
 
   .btn-secondary {
-    @apply px-6 py-3 rounded-xl bg-card-bg border border-glow-border text-white font-medium transition-all duration-300 hover:border-neon-cyan/50 hover:bg-card-bg/80;
+    @apply px-6 py-3 rounded-xl bg-card-bg border border-glow-border text-white font-medium transition-all duration-300 hover:border-neon-purple/60 hover:bg-surface-3;
   }
 
   .btn-danger {
-    @apply px-6 py-3 rounded-xl bg-gradient-to-r from-neon-red to-neon-orange text-white font-bold transition-all duration-300 shadow-glow-red hover:opacity-90 hover:shadow-glow-red/50;
+    @apply px-6 py-3 rounded-xl bg-gradient-to-r from-neon-red to-neon-orange text-white font-bold transition-all duration-300 shadow-glow-red hover:brightness-110;
   }
 
   .btn-success {
-    @apply px-6 py-3 rounded-xl bg-gradient-to-r from-neon-green to-neon-cyan text-true-black font-bold transition-all duration-300 shadow-glow-green hover:opacity-90 hover:shadow-glow-green/50;
+    @apply px-6 py-3 rounded-xl bg-gradient-to-r from-neon-green to-neon-cyan text-white font-bold transition-all duration-300 shadow-glow-green hover:brightness-110;
   }
 
   .input-field {
-    @apply w-full pl-4 pr-10 py-3 bg-true-black border border-glow-border focus:border-neon-cyan focus:outline-none rounded-xl text-white placeholder-text-muted transition-colors;
+    @apply w-full pl-4 pr-10 py-3 bg-surface-1 border border-glow-border focus:border-neon-purple focus:outline-none rounded-xl text-white placeholder-text-muted transition-colors;
   }
 
   .input-field-icon {
@@ -79,30 +130,30 @@
 
   .badge-success {
     @apply badge;
-    color: #00ff66;
-    background-color: rgba(0, 255, 102, 0.2);
-    border: 1px solid rgba(0, 255, 102, 0.3);
+    color: #34d399;
+    background-color: rgba(52, 211, 153, 0.16);
+    border: 1px solid rgba(52, 211, 153, 0.3);
   }
 
   .badge-warning {
     @apply badge;
-    color: #fb7316;
-    background-color: rgba(249, 115, 22, 0.2);
-    border: 1px solid rgba(249, 115, 22, 0.3);
+    color: #f59e0b;
+    background-color: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.3);
   }
 
   .badge-error {
     @apply badge;
-    color: #ff003c;
-    background-color: rgba(255, 0, 60, 0.2);
-    border: 1px solid rgba(255, 0, 60, 0.3);
+    color: #f43f5e;
+    background-color: rgba(244, 63, 94, 0.16);
+    border: 1px solid rgba(244, 63, 94, 0.3);
   }
 
   .badge-info {
     @apply badge;
-    color: #00ffff;
-    background-color: rgba(0, 255, 255, 0.2);
-    border: 1px solid rgba(0, 255, 255, 0.3);
+    color: #60a5fa;
+    background-color: rgba(59, 130, 246, 0.16);
+    border: 1px solid rgba(59, 130, 246, 0.3);
   }
 
   .stat-card {
@@ -130,40 +181,59 @@
   }
 
   @keyframes pulse-glow {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.5; }
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.5;
+    }
   }
 
   .text-glow-cyan {
-    text-shadow: 0 0 10px rgba(0, 240, 255, 0.5);
+    text-shadow: 0 0 10px rgba(59, 130, 246, 0.55);
   }
 
   .text-glow-green {
-    text-shadow: 0 0 10px rgba(0, 255, 102, 0.5);
+    text-shadow: 0 0 10px rgba(52, 211, 153, 0.55);
   }
 
   .text-glow-red {
-    text-shadow: 0 0 10px rgba(255, 0, 60, 0.5);
+    text-shadow: 0 0 10px rgba(244, 63, 94, 0.55);
+  }
+
+  .text-glow-purple {
+    text-shadow: 0 0 10px rgba(139, 92, 246, 0.55);
   }
 
   .shadow-glow-cyan {
-    box-shadow: 0 0 20px rgba(0, 240, 255, 0.3), 0 0 40px rgba(0, 240, 255, 0.1);
+    box-shadow:
+      0 0 20px rgba(59, 130, 246, 0.35),
+      0 0 40px rgba(59, 130, 246, 0.12);
   }
 
   .shadow-glow-green {
-    box-shadow: 0 0 20px rgba(0, 255, 102, 0.3), 0 0 40px rgba(0, 255, 102, 0.1);
+    box-shadow:
+      0 0 20px rgba(52, 211, 153, 0.35),
+      0 0 40px rgba(52, 211, 153, 0.12);
   }
 
   .shadow-glow-red {
-    box-shadow: 0 0 20px rgba(255, 0, 60, 0.3), 0 0 40px rgba(255, 0, 60, 0.1);
+    box-shadow:
+      0 0 20px rgba(244, 63, 94, 0.35),
+      0 0 40px rgba(244, 63, 94, 0.12);
   }
 
   .shadow-glow-orange {
-    box-shadow: 0 0 20px rgba(255, 120, 0, 0.3), 0 0 40px rgba(255, 120, 0, 0.1);
+    box-shadow:
+      0 0 20px rgba(245, 158, 11, 0.35),
+      0 0 40px rgba(245, 158, 11, 0.12);
   }
 
   .shadow-glow-purple {
-    box-shadow: 0 0 20px rgba(168, 85, 247, 0.3), 0 0 40px rgba(168, 85, 247, 0.1);
+    box-shadow:
+      0 0 20px rgba(139, 92, 246, 0.35),
+      0 0 40px rgba(139, 92, 246, 0.12);
   }
 }
 
@@ -178,5 +248,12 @@
 
   .text-balance {
     text-wrap: balance;
+  }
+
+  /* Subtle purple/blue glow used on hero panels and stat cards */
+  .glow-purple-ring {
+    box-shadow:
+      0 0 0 1px rgba(139, 92, 246, 0.35),
+      0 0 30px rgba(139, 92, 246, 0.18);
   }
 }
