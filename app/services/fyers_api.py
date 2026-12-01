@@ -18,6 +18,10 @@ from app.core.error_log import ErrorCategory, classify_fyers_message, log_error
 from app.services.fyers_token import get_fyers_token
 from app.core.symbol_map import to_fyers
 from app.services.redis_ws import redis_tick_store
+# Alias the shared normaliser: this module already has its own
+# ``normalize_symbol`` for index/equity ticker mapping, and that function
+# expects a str. Quote dicts must be unwrapped *before* it runs.
+from app.utils import symbols as symbol_utils
 
 logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
@@ -261,6 +265,9 @@ class FyersAPIClient:
                 "status": 400,
             }
 
+        # Unwrap a quote dict before the module-local, str-only alias mapper
+        # below (it calls ``.strip()`` and assumes a ticker string).
+        symbol = symbol_utils.normalize_symbol(symbol)
         original_symbol = symbol
         symbol = normalize_symbol(symbol)
         resolution = normalize_resolution(resolution)
@@ -394,6 +401,56 @@ class FyersAPIClient:
                 await asyncio.sleep(HISTORY_RETRY_BACKOFF * attempt)
         return last_error or {"error": "Fyers history request failed", "status": 502}
 
+    def _quote_row(self, item: Dict[str, Any]) -> Dict[str, Any]:
+        """Flatten one raw Fyers quote row into our internal shape.
+
+        Downstream code must use ``row["symbol"]`` (a plain string) as a cache
+        key, dict key or set member — never ``row`` itself. Passing the raw
+        dict into a string-expecting path is what produced
+        ``unhashable type: 'dict'`` and ``'dict' object has no attribute
+        'strip'`` across the brain/trading services.
+        """
+        v = item.get("v") if isinstance(item.get("v"), dict) else {}
+        # ``n`` is the documented v3 envelope ticker; the nested/legacy keys are
+        # kept because older proxy responses only carry those.
+        symbol = item.get("n") or v.get("symbol") or item.get("symbol") or ""
+
+        # Check key existence rather than truthiness so a legitimate zero last
+        # price is preserved instead of collapsing to None.
+        ltp = None
+        for source, key in ((v, "lp"), (v, "ltp"), (item, "lp"), (item, "ltp")):
+            if source.get(key) is not None:
+                ltp = source[key]
+                break
+
+        return {
+            "symbol": symbol,
+            "ltp": ltp,
+            "prev_close": v.get("prev_close_price"),
+            "change": v.get("ch"),
+            "change_percent": v.get("chp"),
+            "open": v.get("open"),
+            "high": v.get("high"),
+            "low": v.get("low"),
+            "close": v.get("close"),
+            "volume": v.get("volume"),
+            # Options fields: passed through only when the broker actually sent
+            # them. A missing value stays None so the options layer can mark it
+            # unavailable instead of guessing.
+            "oi": v.get("oi"),
+            "oi_change": v.get("oiflag"),
+            "prev_oi": v.get("prev_oi"),
+            "bid": v.get("bid"),
+            "ask": v.get("ask"),
+            "bid_size": v.get("bid_size"),
+            "ask_size": v.get("ask_size"),
+            "spread": v.get("spread"),
+            "ts": v.get("tt"),
+            "source": "fyers_api_v3",
+            "updated_at": datetime.now(IST).isoformat(),
+            "raw": item,
+        }
+
     async def get_quotes(self, symbols: List[str]) -> Dict[str, Any]:
         """
         Fetch live quotes for multiple symbols from Fyers API v3.
@@ -412,6 +469,13 @@ class FyersAPIClient:
         session = await self._get_session()
         
         # Normalize all symbols and use a stable key independent of input ordering.
+        # ``symbols`` is typed List[str] but callers have handed us quote dicts
+        # (the source of the 2026-11-30 "'dict' object has no attribute
+        # 'strip'" warning). Unwrap them here so ``normalize_symbol`` below only
+        # ever sees strings.
+        symbols = symbol_utils.normalize_symbols(symbols)
+        if not symbols:
+            return {}
         fyers_symbols = [normalize_symbol(s) for s in symbols]
         cache_key = "fyers:quotes:" + ",".join(sorted(fyers_symbols))
         redis_client = redis_tick_store._client if redis_tick_store.is_connected() else None
@@ -463,46 +527,9 @@ class FyersAPIClient:
                     for item in data.get("d", []):
                         if not isinstance(item, dict):
                             continue
-                        v = item.get("v") if isinstance(item.get("v"), dict) else {}
-                        symbol = v.get("symbol") or item.get("symbol")
-                        # Safely get LTP: check key existence instead of truthiness to
-                        # preserve legitimate zero values (e.g. a stock trading at zero).
-                        if "lp" in v and v["lp"] is not None:
-                            ltp = v["lp"]
-                        elif "ltp" in v and v["ltp"] is not None:
-                            ltp = v["ltp"]
-                        elif "lp" in item and item["lp"] is not None:
-                            ltp = item["lp"]
-                        elif "ltp" in item and item["ltp"] is not None:
-                            ltp = item["ltp"]
-                        else:
-                            ltp = None
-                        if symbol:
-                            all_results[symbol] = {
-                                "symbol": symbol,
-                                "ltp": ltp,
-                                "change": v.get("ch"),
-                                "change_percent": v.get("chp"),
-                                "open": v.get("open"),
-                                "high": v.get("high"),
-                                "low": v.get("low"),
-                                "close": v.get("close"),
-                                "volume": v.get("volume"),
-                                # Options fields: passed through only when the
-                                # broker actually sent them.  A missing value
-                                # stays None so the options layer can mark it
-                                # unavailable instead of guessing.
-                                "oi": v.get("oi"),
-                                "oi_change": v.get("oiflag"),
-                                "prev_oi": v.get("prev_oi"),
-                                "bid": v.get("bid"),
-                                "ask": v.get("ask"),
-                                "bid_size": v.get("bid_size"),
-                                "ask_size": v.get("ask_size"),
-                                "spread": v.get("spread"),
-                                "source": "fyers_api_v3",
-                                "updated_at": datetime.now(IST).isoformat(),
-                            }
+                        row = self._quote_row(item)
+                        if row["symbol"]:
+                            all_results[row["symbol"]] = row
                     
                     logger.info(f"Fetched quotes for {len(batch)} symbols from Fyers API")
                     

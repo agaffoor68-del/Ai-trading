@@ -39,6 +39,7 @@ from app.services.brain.data_intelligence import (
 from app.services.brain.memory_service import search_memory, similar_situations, write_memory
 from app.services.brain.risk_engine import RiskEngine, get_risk_engine
 from app.services.grok_service import get_grok_service
+from app.utils.symbols import normalize_symbol
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +149,9 @@ class DecisionEngine:
         indicator_ids: Optional[Sequence[str]] = None,
         persist: bool = True,
     ) -> DecisionResult:
+        # Hard boundary: after this line ``symbol`` is a guaranteed str. The
+        # whole pipeline (snapshot keys, memory lookup, audit row) relies on it.
+        symbol = normalize_symbol(symbol)
         decision_id = f"dec_{uuid.uuid4().hex[:20]}"
         created = now_ist()
         trace: List[StageTrace] = []

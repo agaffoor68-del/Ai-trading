@@ -22,6 +22,7 @@ from app.core.datetime_utils import IST, now_ist
 from app.services.fyers_api import fyers_api_client
 from app.services.fyers_token import get_fyers_token
 from app.services.redis_ws import redis_tick_store
+from app.utils.symbols import normalize_symbol, normalize_symbols
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +196,9 @@ class TradingDataService:
 
     async def get_live_quotes(self, symbols: List[str]) -> Dict[str, MarketDataPoint]:
         """Get live quotes from Redis cache with Fyers REST fallback."""
+        # Type boundary: callers may hand us a mixed list (or a quote dict by
+        # mistake). Everything below assumes hashable symbol strings.
+        symbols = normalize_symbols(symbols)
         if not symbols:
             return {}
 
@@ -278,6 +282,7 @@ class TradingDataService:
         lookback: int = 100,
     ) -> List[CandleData]:
         """Get historical candles with caching."""
+        symbol = normalize_symbol(symbol)
         cache_key = f"{symbol}:{interval}:{lookback}"
         
         # Check cache first
@@ -327,6 +332,7 @@ class TradingDataService:
 
     async def get_instrument_info(self, symbol: str) -> Dict[str, Any]:
         """Get instrument info (lot size, tick size, expiries)."""
+        symbol = normalize_symbol(symbol)
         try:
             from app.core.database import SessionLocal, Instrument
             from sqlalchemy import func

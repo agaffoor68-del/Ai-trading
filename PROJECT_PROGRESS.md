@@ -3,9 +3,35 @@
 > **RESUME PROTOCOL**: read this file, then `git status` + `git log --oneline -5`, then read "Current Working File" and continue from "Exact Next Step". Never redo "Completed Tasks".
 
 ## Project Status
-**Current Phase**: Crypto theme applied (committed `a62e3e0`); 5 hardcoded text outliers and the dead `tailwind.config.ts` remain  
+**Current Phase**: Symbol type-boundary fix applied and committed  
 **Last Updated**: 2026-11-30  
-**Critical Issue**: FIXED - AI signals endpoint returns HTTP 200; BrainAnimation and TechnicalAnalysisPanel compile with zero TypeScript errors
+**Critical Issue**: FIXED - `unhashable type: 'dict'` + `'dict' object has no attribute 'strip'` eliminated across quote/decision paths
+
+## Checkpoint: Symbol type-boundary fix
+
+**Problem**: Fyers quote dicts leaked into string-only paths.
+- `app.api.v1.endpoints.market` — `Decision engine error for <SYM>: unhashable type: 'dict'`
+- `app.services.trading_data_service` — `Fyers REST fallback failed: 'dict' object has no attribute 'strip'`
+- `app.services.brain.data_intelligence` — `Quote retrieval failed: unhashable type: 'dict'`
+
+**Files modified**
+- NEW `app/utils/symbols.py` + `app/utils/__init__.py` (`normalize_symbol`, `normalize_symbols`)
+- `app/services/trading_data_service.py` — normalize at `get_live_quotes` / `get_candles` / `get_instrument_info`
+- `app/services/brain/data_intelligence.py` — normalize at `quotes` / `candles` / `indicators` / `options_chain` / `market_regime` / `snapshot`
+- `app/services/brain/decision_engine.py` — `decide()` hard boundary
+- `app/services/fyers_api.py` — new `_quote_row()`, normalize in `get_quotes` / `get_history`
+- `app/services/fyers_history_service.py` — normalize in `get_history` / `get_quotes`
+- `app/api/v1/endpoints/market.py` — normalize query parsing; removed the mis-typed `decision_engine.decide(md)` call
+
+**Architectural decision**: `DecisionEngine.decide(symbol)` decides ONE instrument end-to-end (LLM + audit + execution authorisation). `/market/ai/signals` must NOT call it — it was passing a market-data dict (cause of the unhashable error) and would have authorised paper orders 4x per request. The endpoint now scores its own weighted evidence with a neutral base confidence of 1.0.
+
+**Verification**
+- `py_compile` clean on all 8 touched files
+- Full suite minus 4 pre-existing broken files: **336 passed, 1 skipped**
+- Endpoint smoke test with Fyers mocked: HTTP 200, 4 signals, **0** occurrences of all 3 error strings
+- Pre-existing failures (unrelated, `test_brain_risk.py` confirmed failing at HEAD): `test_brain_risk.py`, `test_learning_engine.py`, `test_strategies_api.py`; collection error in `test_brain_learning.py` (`MIN_SAMPLE_SIZE` missing)
+
+**Exact next step**: none pending for this fix. Optional follow-up: reconcile the pre-existing `learning_engine` import error.
 
 ## Completed Tasks
 

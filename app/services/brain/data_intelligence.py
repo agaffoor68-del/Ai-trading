@@ -24,6 +24,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from app.core import market_time as mt
 from app.core.datetime_utils import naive_as_ist, now_ist
+from app.utils.symbols import normalize_symbol, normalize_symbols
 
 logger = logging.getLogger(__name__)
 
@@ -142,14 +143,21 @@ class TradingDataIntelligence:
 
     # ------------------------------------------------------------------ market
     async def quotes(self, symbols: Sequence[str]) -> Dict[str, Dict[str, Any]]:
-        """Live quotes with source + timestamp (Redis tick cache, Fyers fallback)."""
+        """Live quotes with source + timestamp (Redis tick cache, Fyers fallback).
+
+        The result is keyed by symbol *string*. Anything that is not a string
+        or a recognised quote object is dropped here, because the caller uses
+        those keys for ``.get()`` lookups — feeding a quote dict through used to
+        raise ``unhashable type: 'dict'``.
+        """
+        symbols = normalize_symbols(symbols)
         if not symbols:
             return {}
         try:
             from app.services.trading_data_service import get_trading_data_service
 
             service = get_trading_data_service()
-            raw = await service.get_live_quotes(list(symbols))
+            raw = await service.get_live_quotes(symbols)
         except Exception as exc:  # provider down is data-unavailable, not fatal
             logger.warning("Quote retrieval failed: %s", exc)
             return {}
@@ -167,6 +175,7 @@ class TradingDataIntelligence:
         limit: int = 200,
     ) -> Dict[str, Any]:
         """OHLCV candles from the configured provider only."""
+        symbol = normalize_symbol(symbol)
         from app.services import indicator_service
 
         try:
@@ -194,6 +203,7 @@ class TradingDataIntelligence:
         params: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Indicator snapshot over real candles; unavailable ids are reported."""
+        symbol = normalize_symbol(symbol)
         from app.services import indicator_service
         from app.services.indicators import REGISTRY
 
@@ -261,6 +271,7 @@ class TradingDataIntelligence:
     # ----------------------------------------------------------------- options
     async def options_chain(self, symbol: str, expiry: Optional[str] = None) -> Dict[str, Any]:
         """Option chain + PCR + max pain + IV, straight from the existing service."""
+        symbol = normalize_symbol(symbol)
         try:
             from app.services.trading_data_service import get_trading_data_service
 
@@ -455,6 +466,7 @@ class TradingDataIntelligence:
     # ------------------------------------------------------------ market regime
     async def market_regime(self, symbol: str, interval: str = "1d") -> Dict[str, Any]:
         """Rule-based regime label from real candles (never a guess)."""
+        symbol = normalize_symbol(symbol)
         payload = await self.candles(symbol, interval, limit=250)
         candles = payload.get("candles") or []
         if len(candles) < 30:
@@ -505,6 +517,9 @@ class TradingDataIntelligence:
         history_days: int = 90,
     ) -> Dict[str, Any]:
         """Assemble the full, provenance-tagged context for one decision."""
+        # Hard boundary: every block below keys its results by this symbol, so
+        # a quote dict arriving here would poison the whole snapshot.
+        symbol = normalize_symbol(symbol)
         freshness = FreshnessReport(max_quote_age=self.max_quote_age, max_candle_age=self.max_candle_age)
 
         quotes = await self.quotes([symbol])

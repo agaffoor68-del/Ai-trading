@@ -22,6 +22,7 @@ from app.services.fyers_history_service import (
     FyersRateLimit,
     fyers_history_service,
 )
+from app.utils.symbols import normalize_symbols
 
 logger = logging.getLogger(__name__)
 
@@ -522,8 +523,10 @@ async def get_quotes(request: QuotesRequest):
     Batches requests to avoid timeout (max 50 symbols per request).
     Returns 401 if Fyers token is missing or expired.
     """
-    # Apply symbol mapping to all incoming symbols
-    symbols = [to_fyers(symbol) for symbol in request.symbols]
+    # Apply symbol mapping to all incoming symbols. Normalise first: a client
+    # can post quote objects (or anything else) and ``to_fyers`` calls
+    # ``.strip()`` on its argument.
+    symbols = [to_fyers(symbol) for symbol in normalize_symbols(request.symbols)]
     
     if not symbols:
         return {"quotes": {}, "total": 0, "error": "No symbols provided"}
@@ -635,7 +638,7 @@ async def get_live_quotes(
     from app.services.redis_ws import redis_tick_store
     from app.services.fyers_api import fyers_api_client
 
-    symbol_list = [s.strip() for s in symbols.split(",") if s.strip()]
+    symbol_list = normalize_symbols(symbols)
     if not symbol_list:
         return {"quotes": {}, "total": 0, "source": "redis_cache"}
 
@@ -1053,7 +1056,7 @@ async def get_ai_signals(
         )
         from app.api.v1.endpoints.intelligence import _agreement_ratio
         from app.services.brain.regime_engine import detect_regime
-        from app.services.brain.decision_engine import DecisionEngine, BUY, SELL, HOLD, NO_TRADE, get_decision_engine
+        from app.services.brain.decision_engine import BUY, SELL, HOLD, NO_TRADE
         from app.core.datetime_utils import now_ist, IST
 
         # Check Fyers authentication
@@ -1064,7 +1067,10 @@ async def get_ai_signals(
                 detail={"code": "FYERS_NOT_CONNECTED", "message": "Fyers not authenticated. Please login via /api/v1/fyers/connect"}
             )
 
-        symbol_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+        # Type boundary: accept whatever the query string produced and hand the
+        # loop a clean, de-duplicated list of symbol strings. Upper-casing keeps
+        # the previous case-insensitive behaviour of the index lookup below.
+        symbol_list = [s.upper() for s in normalize_symbols(symbols)]
 
         # Map to index tickers
         index_symbol_map = {
@@ -1089,7 +1095,6 @@ async def get_ai_signals(
 
         engine = get_engine()
         tdil = get_tdil()
-        decision_engine = get_decision_engine()
         signals: List[AISignalResponse] = []
 
         for i, ticker in enumerate(tickers):
@@ -1222,48 +1227,21 @@ async def get_ai_signals(
             agreement_ratio = _agreement_ratio(mt_snapshot, "bullish")
             bearish_agreement = _agreement_ratio(mt_snapshot, "bearish")
 
-            # ---- 7. Run regime-aware decision engine ----
-            # Prepare the snapshot data for the decision engine
-            md: Dict[str, Any] = {
-                "symbol": symbol,
-                "regime": {"regime": regime, "label": regime_label, "confidence": regime_confidence},
-                "multi_timeframe": mt_snapshot.sync.as_dict(),
-                "quality": data_quality_report(mt_snapshot),
-                "indicators": {
-                    "primary": {
-                        "summary": {
-                            "bullish_count": sum(1 for s in classified_indicators if s.bullish),
-                            "bearish_count": sum(1 for s in classified_indicators if s.bearish),
-                            "neutral_count": sum(1 for s in classified_indicators if s.neutral),
-                            "unavailable_count": sum(1 for s in classified_indicators if s.unavailable),
-                            "total_computed": len(classified_indicators),
-                        },
-                        "indicators": [s.as_dict() for s in classified_indicators],
-                    },
-                    "confirmation": {},
-                },
-                "quotes": {symbol: quote},
-                "timestamp": datetime.now(IST).isoformat(),
-            }
-
-            # Run the decision engine
-            try:
-                decision_result = await decision_engine.decide(md)
-                action = decision_result.get("action", HOLD)
-                confidence = decision_result.get("confidence", 0.5)
-                reason = decision_result.get("reason", "No reason provided")
-                supporting = decision_result.get("supporting_indicators", [])
-                conflicting = decision_result.get("conflicting_indicators", [])
-                market_regime = decision_result.get("market_regime", regime)
-                risk_reward = decision_result.get("risk_reward_ratio")
-            except Exception as e:
-                logger.error(f"Decision engine error for {symbol}: {str(e)}")
-                action = HOLD
-                confidence = 0.0
-                reason = f"Decision engine failed: {str(e)}"
-                supporting = []
-                conflicting = []
-                market_regime = regime
+            # ---- 7. Regime-aware scoring ----
+            # NOTE: the brain pipeline (app.services.brain.decision_engine) is
+            # deliberately not called here.  `DecisionEngine.decide(symbol)`
+            # decides ONE instrument end-to-end: it runs the LLM, writes an
+            # audit row and can authorise paper execution.  It never accepted a
+            # market-data dict, so the previous `decide(md)` call raised
+            # "unhashable type: 'dict'" for every symbol (2026-11-30 logs) and,
+            # had it received a string, would have placed orders 4x per
+            # request.  This endpoint scores its own evidence below.
+            action = HOLD
+            confidence = 1.0  # neutral base factor; weighted evidence scales it
+            reason = "Weighted indicator + regime agreement"
+            supporting: List[str] = []
+            conflicting: List[str] = []
+            market_regime = regime
 
             # ---- 8. Build signal response ----
             # Calculate confidence score based on agreement and regime

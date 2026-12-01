@@ -29,6 +29,7 @@ from app.core.redis_client import get_redis
 from app.core.rate_limiter import RedisRateLimiter
 from app.core.circuit_breaker import RedisCircuitBreaker
 from app.services.fyers_api import fyers_api_client
+from app.utils.symbols import normalize_symbol, normalize_symbols
 
 logger = logging.getLogger(__name__)
 
@@ -191,6 +192,8 @@ class FyersHistoryService:
             FyersRateLimit: Fyers answered 429/1015 — caller should surface HTTP 429.
             CircuitOpen: breaker open and no stale data available — caller should surface HTTP 503.
         """
+        # Type boundary: the cache key and the provider call both assume a str.
+        symbol = normalize_symbol(symbol)
         resolution = INTERVAL_TO_RESOLUTION.get(interval.strip().lower())
         if not resolution:
             raise ValueError(f"Unsupported interval '{interval}'")
@@ -282,6 +285,11 @@ class FyersHistoryService:
 
     async def get_quotes(self, symbols: List[str]) -> dict:
         """Fetch live quotes with a separate small limiter + ~1s cache."""
+        # ``to_fyers`` below calls ``.strip()``, so quote dicts must be
+        # unwrapped before they reach it.
+        symbols = normalize_symbols(symbols)
+        if not symbols:
+            return {}
         redis = await self._ensure_redis()
         if redis is None:
             return {}
