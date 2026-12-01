@@ -48,8 +48,14 @@ _PRICE_LEVEL_IDS = frozenset(
 )
 
 # Oscillators bounded 0..100 where extremes mean reversion.
+# ``stochastic`` is the registry id for the Stochastic Oscillator; without it
+# here a reading of 92 was graded as "positive momentum = bullish" while the
+# identical number in ``stoch`` was correctly graded overbought.
 _BOUNDED_OSCILLATORS = frozenset(
-    {"rsi", "stochrsi", "stoch", "mfi", "ultimate_oscillator", "connors_rsi", "tsi_rsi"}
+    {
+        "rsi", "stochrsi", "stoch", "stochastic", "mfi", "ultimate_oscillator",
+        "connors_rsi", "tsi_rsi",
+    }
 )
 
 # Momentum ids where sign alone is the read.

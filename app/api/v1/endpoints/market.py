@@ -7,7 +7,7 @@ Endpoints for symbol search, quotes, and historical data via Fyers.
 
 import logging
 import asyncio
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Query, HTTPException, status
 from pydantic import BaseModel
 from datetime import datetime, time
@@ -990,9 +990,11 @@ async def get_option_chain(
 
 class AISignalResponse(BaseModel):
     symbol: str
-    signal: str  # BUY, SELL, HOLD
+    signal: str  # BUY, SELL, HOLD, NO_TRADE
     confidence: float
-    rsi: float
+    # None means "the engine could not produce a reading". Sending 0.0 here is
+    # what made the card show RSI 0.0 next to a chart reading 55.2.
+    rsi: Optional[float] = None
     ema_trend: str  # BULLISH, BEARISH, NEUTRAL
     price: float
     timestamp: str
@@ -1002,6 +1004,23 @@ class AISignalResponse(BaseModel):
     candles: int = 0
     as_of: Optional[str] = None
     message: Optional[str] = None
+    # --- graded indicator evidence -------------------------------------------
+    # These were being passed to the constructor but dropped by the response
+    # model, so the card silently lost its regime and supporting indicators.
+    regime: Optional[str] = None
+    regime_label: Optional[str] = None
+    regime_confidence: Optional[float] = None
+    supporting_indicators: List[str] = []
+    conflicting_indicators: List[str] = []
+    reason: Optional[str] = None
+    risk_reward_ratio: Optional[float] = None
+    bullish_agreement: Optional[float] = None
+    bearish_agreement: Optional[float] = None
+    data_freshness: Optional[Dict[str, Any]] = None
+    indicators_evaluated: int = 0
+    indicators_with_data: int = 0
+    # Condensed consensus (per-group scores) so the card can show *why*.
+    consensus: Optional[Dict[str, Any]] = None
 
 
 # Indicators the signal engine needs.  RSI(14) and two EMAs are enough for the
@@ -1048,7 +1067,7 @@ async def get_ai_signals(
             get_tdil, TradingDataIntelligence,
         )
         from app.services.brain.indicator_intelligence import (
-            IndicatorSignal, BEARISH, BULLISH, NEUTRAL, UNAVAILABLE,
+            IndicatorSignal, BEARISH, BULLISH, NEUTRAL, UNAVAILABLE, classify,
         )
         from app.services.brain.multi_timeframe import (
             synchronize, data_quality_report, MultiTimeframeSnapshot,
@@ -1203,60 +1222,110 @@ async def get_ai_signals(
                 )
                 continue
 
-            # Calculate ALL 169 indicators
+            # Calculate ALL registered indicators.
+            #
+            # The old form read ``spec["params"].get("default", {})``, but
+            # ``params`` is a LIST of parameter dicts, so that raised
+            # AttributeError on every single indicator. The bare ``except``
+            # below swallowed it, leaving ``indicator_results`` empty — which is
+            # why the signal card showed RSI 0.0 while the chart showed 55.2.
+            # ``engine.calculate`` merges and validates defaults itself, so no
+            # params are passed here.
             indicator_results: Dict[str, Any] = {}
             for ind_id in all_indicator_ids:
                 try:
-                    spec = REGISTRY[ind_id]
-                    # Use default params from spec
-                    default_params = spec.get("params", {}).get("default", {})
-                    result = engine.calculate(ind_id, primary_candles, params=default_params)
+                    result = engine.calculate(ind_id, primary_candles)
                     if result and result.get("status") not in ("error", "insufficient_data"):
                         indicator_results[ind_id] = result
-                except Exception:
-                    # Skip indicators that fail (e.g., need extra data)
+                except Exception as exc:
+                    # Log at debug: one broken indicator must not hide the other 168.
+                    logger.debug("Indicator %s skipped: %s", ind_id, exc)
                     continue
+
+            # Price-level rules compare against the live close and size their
+            # strength by ATR. Without this context every level reads "close
+            # unavailable" and scores zero.
+            last_close = primary_candles[-1].get("close")
+            atr_payload = indicator_results.get("atr") or {}
+            atr_series = (atr_payload.get("series") or {}).get("atr") or []
+            atr_value = next(
+                (float(v) for v in reversed(atr_series) if isinstance(v, (int, float))),
+                None,
+            )
+            classify_context = {"close": last_close, "atr": atr_value}
 
             # Classify each indicator's reading
             classified_indicators: List[IndicatorSignal] = []
             for ind_id, result in indicator_results.items():
-                classification = classify(indicator_id=ind_id, result=result, timeframe="5m", context={})
+                classification = classify(
+                    indicator_id=ind_id,
+                    result=result,
+                    timeframe="5m",
+                    context=classify_context,
+                )
                 classified_indicators.append(classification)
 
             # ---- 6. Compute multi-timeframe agreement ----
             agreement_ratio = _agreement_ratio(mt_snapshot, "bullish")
             bearish_agreement = _agreement_ratio(mt_snapshot, "bearish")
 
+            # Attach the condensed 150+ indicator consensus so the AI decision
+            # engine (and the UI) can explain *why* instead of just two values.
+            from app.services.brain.indicator_consensus import build_indicator_context
+            indicator_context = build_indicator_context(
+                symbol=symbol,
+                interval="5m",
+                graded={
+                    ind.id: ind for ind in classified_indicators
+                },
+                computed=indicator_results,
+            )
+            consensus_payload = indicator_context.get("summary")
+
             # ---- 7. Regime-aware scoring ----
-            # NOTE: the brain pipeline (app.services.brain.decision_engine) is
-            # deliberately not called here.  `DecisionEngine.decide(symbol)`
-            # decides ONE instrument end-to-end: it runs the LLM, writes an
-            # audit row and can authorise paper execution.  It never accepted a
-            # market-data dict, so the previous `decide(md)` call raised
-            # "unhashable type: 'dict'" for every symbol (2026-11-30 logs) and,
-            # had it received a string, would have placed orders 4x per
-            # request.  This endpoint scores its own evidence below.
+            # The brain's DecisionEngine decides ONE instrument end-to-end and
+            # would authorise paper execution, so it is intentionally NOT called
+            # from this read-only scoring endpoint. Evidence is scored here.
             action = HOLD
             confidence = 1.0  # neutral base factor; weighted evidence scales it
             reason = "Weighted indicator + regime agreement"
-            supporting: List[str] = []
-            conflicting: List[str] = []
+            supporting: List[str] = [
+                s.id for s in classified_indicators if s.direction == BULLISH
+            ][:5]
+            conflicting: List[str] = [
+                s.id for s in classified_indicators if s.direction == BEARISH
+            ][:5]
             market_regime = regime
 
             # ---- 8. Build signal response ----
-            # Calculate confidence score based on agreement and regime
-            primary_summary = indicator_results.get("primary", {}).get("summary", {}) or {
-                "bullish_count": 0,
-                "bearish_count": 0,
-                "neutral_count": 0,
-                "unavailable_count": 0,
-                "total_computed": len(classified_indicators) if classified_indicators else 0,
-            }
-            
-            total = primary_summary.get("total_computed", 0)
-            bullish = primary_summary.get("bullish_count", 0)
-            bearish = primary_summary.get("bearish_count", 0)
-            
+            # Counts come from the graded indicators. The previous code read
+            # ``indicator_results["primary"]["summary"]``, a key that never
+            # exists, so every count was permanently zero.
+            total = sum(
+                1 for s in classified_indicators
+                if s.status == "ok" and s.value is not None
+            )
+            bullish = sum(1 for s in classified_indicators if s.direction == BULLISH)
+            bearish = sum(1 for s in classified_indicators if s.direction == BEARISH)
+            neutral = sum(1 for s in classified_indicators if s.direction == NEUTRAL)
+            unavailable = len(classified_indicators) - total
+
+            # Read the values the card displays straight off the graded signals.
+            rsi_signal = next((s for s in classified_indicators if s.id == "rsi"), None)
+            rsi_value = (
+                round(rsi_signal.value, 2)
+                if rsi_signal is not None and rsi_signal.value is not None
+                else None
+            )
+            trend_signal = next(
+                (
+                    s for s in classified_indicators
+                    if s.id in ("ema", "sma", "supertrend") and s.value is not None
+                ),
+                None,
+            )
+            ema_trend = trend_signal.direction if trend_signal is not None else NEUTRAL
+
             # Avoid artificial confidence inflation from correlated indicators
             # Normalize by removing highly correlated indicator groups
             effective_bullish = bullish / max(total, 1) if total > 0 else 0
@@ -1298,23 +1367,8 @@ async def get_ai_signals(
                     symbol=symbol,
                     signal=action,
                     confidence=final_confidence,
-                    rsi=round(
-                        next(
-                            (s.rsi for s in classified_indicators if s.rsi is not None),
-                            None,
-                        ),
-                        2,
-                    )
-                    if any(s.rsi is not None for s in classified_indicators)
-                    else 0.0,
-                    ema_trend=(
-                        next(
-                            (s.ma_trend for s in classified_indicators if s.ma_trend is not None),
-                            "NEUTRAL",
-                        )
-                        if classified_indicators
-                        else "NEUTRAL"
-                    ),
+                    rsi=rsi_value,
+                    ema_trend=ema_trend,
                     price=float(quote.get("ltp") or 0.0),
                     timestamp=datetime.now(IST).isoformat(),
                     candles=len(primary_candles),
@@ -1326,12 +1380,8 @@ async def get_ai_signals(
                     regime=regime,
                     regime_label=regime_label,
                     regime_confidence=round(regime_confidence, 2),
-                    supporting_indicators=[
-                        s.indicator_id for s in classified_indicators if s.bullish
-                    ][:5],  # Top 5 supporting
-                    conflicting_indicators=[
-                        s.indicator_id for s in classified_indicators if s.bearish
-                    ][:5],  # Top 5 conflicting
+                    supporting_indicators=supporting,
+                    conflicting_indicators=conflicting,
                     reason=reason,
                     risk_reward_ratio=risk_reward_val,
                     # Multi-timeframe agreement
@@ -1339,6 +1389,9 @@ async def get_ai_signals(
                     bearish_agreement=round((bearish_agreement or 0) * 100, 1),
                     # Data freshness
                     data_freshness=quality_reports,
+                    indicators_evaluated=len(classified_indicators),
+                    indicators_with_data=total,
+                    consensus=indicator_context.get("categories"),
                 )
             )
 
