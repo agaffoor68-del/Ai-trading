@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Brain, Zap, X, Check, Settings, SlidersHorizontal, AlertCircle, Wifi, Loader2, Clock, Radio, Database, Waves, CheckCircle, ExternalLink, RefreshCw } from "lucide-react";
+import { Brain, Zap, X, Check, Settings, SlidersHorizontal, AlertCircle, Wifi, Loader2, Clock, Radio, Database, Waves, CheckCircle, ExternalLink, RefreshCw, ChevronDown, ChevronUp, Target, ShieldCheck } from "lucide-react";
 import { useAISignals, SERVER_WAKING_MESSAGE } from "@/lib/hooks";
 import { BrainAnimation } from "./BrainAnimation";
 import { useEffect, useState } from "react";
@@ -40,7 +40,6 @@ export function AISignalCard() {
   const signalRegimeConfidence = signal?.regime_confidence || 0;
   const supportingIndicators = signal?.supporting_indicators || [];
   const conflictingIndicators = signal?.conflicting_indicators || [];
-  const signalReason = signal?.reason || "";
   const riskRewardRatio = signal?.risk_reward_ratio;
   const bullishAgreement = signal?.bullish_agreement || 0;
   const bearishAgreement = signal?.bearish_agreement || 0;
@@ -55,6 +54,9 @@ export function AISignalCard() {
 
   // Countdown timer state
   const [timeToNext, setTimeToNext] = useState<number>(0);
+  // Explainable AI reasoning state
+  const [showReasoning, setShowReasoning] = useState<boolean>(false);
+  const [showTradeBrief, setShowTradeBrief] = useState<boolean>(false);
   
   useEffect(() => {
     if (!scannerStatus?.time_to_next_seconds) return;
@@ -96,6 +98,19 @@ export function AISignalCard() {
   
   const grokDecision = scannerStatus?.grok_decision;
   const scanDuration = scannerStatus?.scan_duration_ms;
+
+  // Explainable reasoning fields (with fallback to legacy `reasoning` for older cached data)
+  const technicalReason = grokDecision?.technical_reason || "";
+  const newsReason = grokDecision?.news_reason || "";
+  const riskReason = grokDecision?.risk_reason || "";
+  const finalSummary = grokDecision?.final_summary || grokDecision?.reasoning || "";
+  const triggerCondition = grokDecision?.trigger_condition || "";
+  const predictedSpot = grokDecision?.predicted_spot;
+  const grokConfidence = Number(grokDecision?.confidence);
+  const grokConfidenceLabel = Number.isFinite(grokConfidence)
+    ? (grokConfidence <= 1 ? Math.round(grokConfidence * 100) : Math.round(grokConfidence)) + "%"
+    : "—";
+  const hasReasoning = Boolean(technicalReason || newsReason || riskReason || finalSummary);
 
   if (showConnectCard) {
     return (
@@ -369,57 +384,121 @@ export function AISignalCard() {
           </div>
         )}
 
-        {/* Reasoning */}
-        {signalReason && (
-          <div className="mb-4 p-3 rounded-xl bg-neon-orange/5 border border-neon-orange/20">
-            <p className="text-[11px] text-text-muted uppercase tracking-wider mb-1">AI Reasoning</p>
-            <p className="text-sm text-text-secondary line-clamp-3">{signalReason}</p>
+        {/* Expandable AI Reasoning — Grok explains every decision */}
+        {hasReasoning && (
+          <div className="mb-3 rounded-xl border border-neon-purple/25 bg-neon-purple/5 overflow-hidden">
+            <button
+              onClick={() => setShowReasoning((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 p-3 text-left hover:bg-neon-purple/10 transition-colors"
+              aria-expanded={showReasoning}
+            >
+              <div className="flex items-center gap-2">
+                <Brain className="w-4 h-4 text-neon-purple" strokeWidth={2} />
+                <span className="text-[11px] text-text-muted uppercase tracking-wider">
+                  AI Reasoning
+                </span>
+                {grokDecision && (
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    grokDecision.action === "LONG"
+                      ? "bg-neon-green/20 text-neon-green"
+                      : grokDecision.action === "SHORT"
+                      ? "bg-neon-red/20 text-neon-red"
+                      : "bg-neon-orange/20 text-neon-orange"
+                  }`}>
+                    {grokDecision.action}
+                  </span>
+                )}
+              </div>
+              {showReasoning ? (
+                <ChevronUp className="w-4 h-4 text-text-muted" strokeWidth={2} />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-text-muted" strokeWidth={2} />
+              )}
+            </button>
+
+            {showReasoning && (
+              <div className="px-3 pb-3 space-y-2">
+                {technicalReason && (
+                  <div className="flex gap-2 p-2.5 rounded-lg bg-glass-bg/60 border border-glass-border">
+                    <span className="text-base leading-none mt-0.5" role="img" aria-label="Technical">📊</span>
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-text-muted uppercase tracking-wider mb-0.5">Technical</p>
+                      <p className="text-sm text-text-secondary whitespace-pre-line leading-relaxed">{technicalReason}</p>
+                    </div>
+                  </div>
+                )}
+                {newsReason && (
+                  <div className="flex gap-2 p-2.5 rounded-lg bg-glass-bg/60 border border-glass-border">
+                    <span className="text-base leading-none mt-0.5" role="img" aria-label="News">📰</span>
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-text-muted uppercase tracking-wider mb-0.5">News</p>
+                      <p className="text-sm text-text-secondary whitespace-pre-line leading-relaxed">{newsReason}</p>
+                    </div>
+                  </div>
+                )}
+                {riskReason && (
+                  <div className="flex gap-2 p-2.5 rounded-lg bg-glass-bg/60 border border-glass-border">
+                    <span className="text-base leading-none mt-0.5" role="img" aria-label="Risk">🛡️</span>
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-text-muted uppercase tracking-wider mb-0.5">Risk</p>
+                      <p className="text-sm text-text-secondary whitespace-pre-line leading-relaxed">{riskReason}</p>
+                    </div>
+                  </div>
+                )}
+                {finalSummary && (
+                  <div className="flex gap-2 p-2.5 rounded-lg bg-neon-cyan/5 border border-neon-cyan/20">
+                    <Target className="w-4 h-4 text-neon-cyan mt-0.5 shrink-0" strokeWidth={2} />
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-text-muted uppercase tracking-wider mb-0.5">Summary</p>
+                      <p className="text-sm text-white whitespace-pre-line leading-relaxed">{finalSummary}</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
-        {/* Grok Decision Details */}
-        {grokDecision && grokDecision.action !== "WAIT" && (
-          <motion.div
-            className="mb-4 p-4 rounded-xl bg-gradient-to-br from-neon-purple/10 to-neon-cyan/10 border border-neon-purple/30"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.6 }}
+        {/* Grok Decision Details / Trade Brief trigger */}
+        {grokDecision && (
+          <button
+            onClick={() => setShowTradeBrief(true)}
+            className="mb-4 w-full p-4 rounded-xl bg-gradient-to-br from-neon-purple/10 to-neon-cyan/10 border border-neon-purple/30 text-left hover:border-neon-purple/60 transition-colors group"
           >
             <div className="flex items-center gap-2 mb-3">
               <Brain className="w-5 h-5 text-neon-purple" strokeWidth={2} />
               <h4 className="font-semibold text-white">Grok AI Decision</h4>
-              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-neon-purple/20 text-neon-purple">
+              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                grokDecision.action === "LONG"
+                  ? "bg-neon-green/20 text-neon-green"
+                  : grokDecision.action === "SHORT"
+                  ? "bg-neon-red/20 text-neon-red"
+                  : "bg-neon-orange/20 text-neon-orange"
+              }`}>
                 {grokDecision.action}
+              </span>
+              <span className="ml-auto text-[11px] font-mono text-neon-cyan flex items-center gap-1">
+                Trade Brief <ExternalLink className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" strokeWidth={2} />
               </span>
             </div>
             <div className="grid grid-cols-3 gap-3 text-sm">
               <div>
-                <p className="text-text-muted text-[10px] uppercase">Strike</p>
-                <p className="font-mono font-semibold text-white">₹{grokDecision.strike?.toLocaleString() || "—"}</p>
-              </div>
-              <div>
-                <p className="text-text-muted text-[10px] uppercase">Entry</p>
-                <p className="font-mono font-semibold text-white">₹{grokDecision.entry?.toFixed(2) || "—"}</p>
-              </div>
-              <div>
-                <p className="text-text-muted text-[10px] uppercase">Target</p>
-                <p className="font-mono font-semibold text-neon-green">₹{grokDecision.target?.toFixed(2) || "—"}</p>
-              </div>
-              <div>
-                <p className="text-text-muted text-[10px] uppercase">Stop Loss</p>
-                <p className="font-mono font-semibold text-neon-red">₹{grokDecision.sl?.toFixed(2) || "—"}</p>
-              </div>
-              <div>
                 <p className="text-text-muted text-[10px] uppercase">Pred. Spot</p>
-                <p className="font-mono font-semibold text-neon-cyan">₹{grokDecision.predicted_spot?.toFixed(2) || "—"}</p>
+                <p className="font-mono font-semibold text-neon-cyan">₹{(predictedSpot ?? grokDecision.predicted_spot)?.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) || "—"}</p>
+              </div>
+              <div>
+                <p className="text-text-muted text-[10px] uppercase">Confidence</p>
+                <p className="font-mono font-semibold text-white">{grokConfidenceLabel}</p>
               </div>
               <div>
                 <p className="text-text-muted text-[10px] uppercase">Horizon</p>
                 <p className="font-mono font-semibold text-white">{grokDecision.time_horizon_minutes || "—"} min</p>
               </div>
             </div>
-            <p className="text-sm text-text-secondary mt-2">{grokDecision.reasoning}</p>
-          </motion.div>
+            {finalSummary && (
+              <p className="text-sm text-text-secondary mt-2 line-clamp-2">{finalSummary}</p>
+            )}
+          </button>
         )}
 
         {/* Last Scan Info */}
@@ -439,6 +518,148 @@ export function AISignalCard() {
           Refresh Signals
         </motion.button>
       </div>
+
+      {/* Trade Brief Modal */}
+      {showTradeBrief && grokDecision && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-true-black/70 backdrop-blur-sm"
+          onClick={() => setShowTradeBrief(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Grok AI Trade Brief"
+        >
+          <motion.div
+            className="w-full max-w-md rounded-2xl border border-neon-purple/30 bg-glass-bg p-5 shadow-glow-purple max-h-[85vh] overflow-y-auto"
+            initial={{ opacity: 0, scale: 0.95, y: 20 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ type: "spring", stiffness: 300, damping: 30 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Brain className="w-5 h-5 text-neon-purple" strokeWidth={2} />
+                <h3 className="font-semibold text-white text-lg">Trade Brief</h3>
+              </div>
+              <button
+                onClick={() => setShowTradeBrief(false)}
+                className="p-2 rounded-lg hover:bg-white/5 transition-colors"
+                aria-label="Close"
+              >
+                <X className="w-5 h-5 text-text-muted" strokeWidth={2} />
+              </button>
+            </div>
+
+            {/* Header: action + confidence */}
+            <div className="flex items-center gap-3 mb-4">
+              <span className={`px-3 py-1 rounded-lg text-sm font-bold ${
+                grokDecision.action === "LONG"
+                  ? "bg-neon-green/20 text-neon-green"
+                  : grokDecision.action === "SHORT"
+                  ? "bg-neon-red/20 text-neon-red"
+                  : "bg-neon-orange/20 text-neon-orange"
+              }`}>
+                {grokDecision.action}
+              </span>
+              <span className="text-sm text-text-muted">Confidence:</span>
+              <span className="font-mono font-semibold text-white text-sm">{grokConfidenceLabel}</span>
+            </div>
+
+            {/* Predicted Spot Target */}
+            <div className="p-3 rounded-xl bg-neon-cyan/5 border border-neon-cyan/20 mb-3">
+              <div className="flex items-center gap-2">
+                <Target className="w-4 h-4 text-neon-cyan" strokeWidth={2} />
+                <p className="text-[11px] text-text-muted uppercase tracking-wider">Predicted Spot Target</p>
+              </div>
+              <p className="font-mono font-bold text-neon-cyan text-2xl mt-1">
+                ₹{(predictedSpot ?? grokDecision.predicted_spot)?.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) || "—"}
+              </p>
+            </div>
+
+            {/* Trigger Condition */}
+            {triggerCondition && (
+              <div className="p-3 rounded-xl bg-neon-purple/5 border border-neon-purple/20 mb-3">
+                <p className="text-[11px] text-text-muted uppercase tracking-wider mb-1">Trigger Condition</p>
+                <p className="text-sm text-white leading-relaxed">{triggerCondition}</p>
+              </div>
+            )}
+
+            {/* Order levels */}
+            <div className="grid grid-cols-2 gap-2 mb-3">
+              {(grokDecision.strike != null) && (
+                <div className="p-2.5 rounded-lg bg-glass-bg/60 border border-glass-border">
+                  <p className="text-text-muted text-[10px] uppercase">Strike</p>
+                  <p className="font-mono font-semibold text-white text-sm">₹{grokDecision.strike.toLocaleString()}</p>
+                </div>
+              )}
+              {(grokDecision.entry != null) && (
+                <div className="p-2.5 rounded-lg bg-glass-bg/60 border border-glass-border">
+                  <p className="text-text-muted text-[10px] uppercase">Entry</p>
+                  <p className="font-mono font-semibold text-white text-sm">₹{grokDecision.entry.toFixed(2)}</p>
+                </div>
+              )}
+              {(grokDecision.target != null) && (
+                <div className="p-2.5 rounded-lg bg-glass-bg/60 border border-glass-border">
+                  <p className="text-text-muted text-[10px] uppercase">Target</p>
+                  <p className="font-mono font-semibold text-neon-green text-sm">₹{grokDecision.target.toFixed(2)}</p>
+                </div>
+              )}
+              {(grokDecision.sl != null) && (
+                <div className="p-2.5 rounded-lg bg-glass-bg/60 border border-glass-border">
+                  <p className="text-text-muted text-[10px] uppercase">Stop Loss</p>
+                  <p className="font-mono font-semibold text-neon-red text-sm">₹{grokDecision.sl.toFixed(2)}</p>
+                </div>
+              )}
+            </div>
+
+            {grokDecision.time_horizon_minutes ? (
+              <div className="flex items-center gap-2 mb-3 text-sm">
+                <Clock className="w-4 h-4 text-text-muted" strokeWidth={2} />
+                <span className="text-text-muted">Time horizon: {grokDecision.time_horizon_minutes} min</span>
+              </div>
+            ) : null}
+
+            {/* Reasoning blocks */}
+            <div className="space-y-2.5">
+              {technicalReason && (
+                <div className="flex gap-2 p-3 rounded-lg bg-glass-bg/60 border border-glass-border">
+                  <span className="text-base leading-none mt-0.5" role="img" aria-label="Technical">📊</span>
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-text-muted uppercase tracking-wider mb-0.5">Technical</p>
+                    <p className="text-sm text-text-secondary whitespace-pre-line leading-relaxed">{technicalReason}</p>
+                  </div>
+                </div>
+              )}
+              {newsReason && (
+                <div className="flex gap-2 p-3 rounded-lg bg-glass-bg/60 border border-glass-border">
+                  <span className="text-base leading-none mt-0.5" role="img" aria-label="News">📰</span>
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-text-muted uppercase tracking-wider mb-0.5">News</p>
+                    <p className="text-sm text-text-secondary whitespace-pre-line leading-relaxed">{newsReason}</p>
+                  </div>
+                </div>
+              )}
+              {riskReason && (
+                <div className="flex gap-2 p-3 rounded-lg bg-glass-bg/60 border border-glass-border">
+                  <span className="text-base leading-none mt-0.5" role="img" aria-label="Risk">🛡️</span>
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-text-muted uppercase tracking-wider mb-0.5">Risk</p>
+                    <p className="text-sm text-text-secondary whitespace-pre-line leading-relaxed">{riskReason}</p>
+                  </div>
+                </div>
+              )}
+              {finalSummary && (
+                <div className="flex gap-2 p-3 rounded-lg bg-neon-purple/5 border border-neon-purple/20">
+                  <ShieldCheck className="w-4 h-4 text-neon-purple mt-0.5 shrink-0" strokeWidth={2} />
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-text-muted uppercase tracking-wider mb-0.5">Final Summary</p>
+                    <p className="text-sm text-white whitespace-pre-line leading-relaxed">{finalSummary}</p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </motion.div>
+        </div>
+      )}
     </motion.div>
   );
 }

@@ -125,6 +125,25 @@ export interface AISignalsResponse {
   timestamp: string;
 }
 
+// Grok AI Decision with Explainable Reasoning
+export interface GrokDecision {
+  action: "LONG" | "SHORT" | "WAIT";
+  symbol: string;
+  strike: number;
+  entry: number;
+  sl: number;
+  target: number;
+  predicted_spot: number;
+  confidence: number;
+  technical_reason: string;
+  news_reason: string;
+  risk_reason: string;
+  final_summary: string;
+  time_horizon_minutes: number;
+  trigger_condition: string;
+  error?: string;
+}
+
 export interface OrderRequest {
   symbol: string;
   quantity: number;

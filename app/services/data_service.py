@@ -1089,11 +1089,19 @@ def build_grok_payload(signals: Dict[str, StrategySignal], news: List[Dict] = No
         for name, ind in signal.indicators.items():
             if name in ('rsi_14', 'macd', 'ema_9', 'ema_21', 'ema_50', 'ema_200', 
                        'supertrend', 'atr_14', 'bollinger', 'adx', 'vwap'):
-                key_indicators[name] = {
+                entry = {
                     "value": round(ind.latest, 2),
                     "signal": ind.signal,
                     "strength": round(ind.strength, 2),
                 }
+                # Carry band/level metadata (e.g. Bollinger upper/lower) so the
+                # reasoning context can describe key levels and band tightness.
+                if getattr(ind, "metadata", None):
+                    entry["metadata"] = {
+                        k: (round(v, 2) if isinstance(v, (int, float)) else v)
+                        for k, v in ind.metadata.items()
+                    }
+                key_indicators[name] = entry
         
         payload["symbols"][symbol] = {
             "action": signal.action,

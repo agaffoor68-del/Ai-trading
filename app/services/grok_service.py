@@ -420,15 +420,210 @@ class GrokService:
             "errors_by_code": self.metrics.errors_by_code,
         }
 
+    def _build_reasoning_context(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Build a comprehensive Reasoning_Context payload for Grok from the raw market data.
+        Synthesizes technicals, historical trends, and news into a structured briefing.
+        """
+        symbols = payload.get('symbols', {})
+        news_summary = payload.get('news_summary', [])
+        
+        # Find the best symbol (highest confidence with actionable signal)
+        best_symbol = None
+        best_signal = None
+        best_confidence = -1
+        
+        for symbol, signal in symbols.items():
+            confidence = signal.get('confidence', 0)
+            action = signal.get('action', 'WAIT')
+            if action in ('LONG_SETUP', 'SHORT_SETUP', 'LONG', 'SHORT') and confidence > best_confidence:
+                best_confidence = confidence
+                best_symbol = symbol
+                best_signal = signal
+        
+        # If no actionable signal, use the first symbol
+        if not best_symbol and symbols:
+            best_symbol = list(symbols.keys())[0]
+            best_signal = symbols[best_symbol]
+        
+        if not best_symbol:
+            return {
+                "historical_regime": "No data available",
+                "technical_consensus": "No indicators available",
+                "key_levels": "No price data available",
+                "news_sentiment": "No news available",
+                "symbol": "NIFTY",
+                "current_price": 0,
+                "action": "WAIT",
+            }
+        
+        indicators = best_signal.get('indicators', {})
+        trend = best_signal.get('trend', 'NEUTRAL')
+        momentum = best_signal.get('momentum', 'NEUTRAL')
+        spot = best_signal.get('spot', 0)
+        
+        # Build Historical Regime
+        regime_parts = []
+        if trend != 'NEUTRAL':
+            regime_parts.append(f"Daily trend is {trend}")
+        if momentum != 'NEUTRAL':
+            regime_parts.append(f"Live momentum is {momentum}")
+        historical_regime = ". ".join(regime_parts) if regime_parts else "Trend and momentum are neutral"
+        
+        # Build Technical Consensus
+        tech_parts = []
+        trend_indicators = ['ema_9', 'ema_21', 'ema_50', 'ema_200', 'supertrend']
+        bullish_count = 0
+        bearish_count = 0
+        for ind_name in trend_indicators:
+            if ind_name in indicators:
+                sig = indicators[ind_name].get('signal', 'NEUTRAL')
+                if sig == 'BULLISH':
+                    bullish_count += 1
+                elif sig == 'BEARISH':
+                    bearish_count += 1
+        
+        total_trend = bullish_count + bearish_count
+        if total_trend > 0:
+            pct = max(bullish_count, bearish_count) / total_trend * 100
+            direction = "Bullish" if bullish_count > bearish_count else "Bearish"
+            tech_parts.append(f"Trend indicators: {pct:.0f}% {direction}")
+        
+        # Momentum indicators
+        rsi_val = indicators.get('rsi_14', {}).get('value', 50)
+        rsi_signal = indicators.get('rsi_14', {}).get('signal', 'NEUTRAL')
+        if rsi_signal != 'NEUTRAL':
+            tech_parts.append(f"RSI({rsi_val:.0f}) showing {rsi_signal.lower()}")
+        else:
+            tech_parts.append(f"RSI({rsi_val:.0f}) neutral")
+        
+        # MACD
+        macd_sig = indicators.get('macd', {}).get('signal', 'NEUTRAL')
+        if macd_sig != 'NEUTRAL':
+            tech_parts.append(f"MACD {macd_sig.lower()}")
+        
+        # Bollinger band tightness (support/resistance + choppiness detection)
+        bb_upper = None
+        bb_lower = None
+        bb_middle = None
+        bb_raw = indicators.get('bollinger', {})
+        bb_meta = bb_raw.get('metadata') or {}
+        bb_value = bb_raw.get('value')
+        if isinstance(bb_value, dict):
+            bb_upper = bb_value.get('upper')
+            bb_lower = bb_value.get('lower')
+            bb_middle = bb_value.get('middle')
+        if bb_meta:
+            bb_upper = bb_upper if bb_upper is not None else bb_meta.get('upper')
+            bb_lower = bb_lower if bb_lower is not None else bb_meta.get('lower')
+            bb_middle = bb_middle if bb_middle is not None else bb_meta.get('middle')
+        bb_width_pct = None
+        if bb_upper and bb_lower and bb_middle:
+            bb_width_pct = (bb_upper - bb_lower) / bb_middle * 100
+
+        # ADX
+        adx_val = indicators.get('adx', {}).get('value', 0)
+        if adx_val:
+            if adx_val < 20:
+                choppy = f"ADX({adx_val:.0f}) below 20 indicates choppy/weak trend"
+                if bb_width_pct is not None and bb_width_pct < 1.5:
+                    choppy += f", Bollinger Bands are tight (width {bb_width_pct:.2f}%)"
+                tech_parts.append(choppy)
+            elif adx_val > 25:
+                tech_parts.append(f"ADX({adx_val:.0f}) indicates strong trend")
+            else:
+                tech_parts.append(f"ADX({adx_val:.0f}) indicates developing trend")
+        
+        technical_consensus = ". ".join(tech_parts) if tech_parts else "Technical indicators mixed"
+        
+        # Build Key Levels
+        levels_parts = []
+        ema_50 = indicators.get('ema_50', {}).get('value')
+        ema_21 = indicators.get('ema_21', {}).get('value')
+        ema_9 = indicators.get('ema_9', {}).get('value')
+        bollinger = indicators.get('bollinger', {}).get('value')
+        atr = indicators.get('atr_14', {}).get('value')
+        vwap = indicators.get('vwap', {}).get('value')
+        
+        if ema_50 and spot:
+            diff = ((spot - ema_50) / ema_50) * 100
+            if abs(diff) < 0.5:
+                levels_parts.append(f"Price bouncing off EMA 50 at {ema_50:.0f}")
+            elif diff > 0:
+                levels_parts.append(f"Price {diff:.1f}% above EMA 50 ({ema_50:.0f})")
+            else:
+                levels_parts.append(f"Price {abs(diff):.1f}% below EMA 50 ({ema_50:.0f})")
+        
+        if ema_21 and spot:
+            diff = ((spot - ema_21) / ema_21) * 100
+            if abs(diff) < 0.3:
+                levels_parts.append(f"Price near EMA 21 at {ema_21:.0f}")
+        
+        # Support/Resistance from Bollinger bands
+        if bb_upper and spot:
+            dist = ((bb_upper - spot) / spot) * 100
+            levels_parts.append(f"Next resistance (BB upper): {bb_upper:.0f} ({dist:.1f}% away)")
+        if bb_lower and spot:
+            dist = ((spot - bb_lower) / spot) * 100
+            levels_parts.append(f"Next support (BB lower): {bb_lower:.0f} ({dist:.1f}% away)")
+        
+        if atr:
+            levels_parts.append(f"ATR(14): {atr:.1f} (expected daily range)")
+        
+        if vwap and spot:
+            diff = ((spot - vwap) / vwap) * 100
+            levels_parts.append(f"VWAP: {vwap:.0f} ({'above' if diff > 0 else 'below'} by {abs(diff):.1f}%)")
+        
+        key_levels = ". ".join(levels_parts) if levels_parts else "Key levels not available"
+        
+        # Build News Sentiment
+        news_parts = []
+        if news_summary:
+            positive = sum(1 for n in news_summary if n.get('sentiment') == 'positive')
+            negative = sum(1 for n in news_summary if n.get('sentiment') == 'negative')
+            neutral = sum(1 for n in news_summary if n.get('sentiment') == 'neutral')
+            
+            if positive > negative:
+                news_parts.append(f"News sentiment bullish ({positive} positive, {negative} negative, {neutral} neutral)")
+            elif negative > positive:
+                news_parts.append(f"News sentiment bearish ({positive} positive, {negative} negative, {neutral} neutral)")
+            else:
+                news_parts.append(f"News sentiment neutral ({positive} positive, {negative} negative, {neutral} neutral)")
+            
+            # Add top headline
+            if news_summary:
+                top = news_summary[0].get('title', '')
+                if top:
+                    news_parts.append(f"Top headline: {top[:100]}")
+        else:
+            news_parts.append("No major news events today")
+        
+        news_sentiment = ". ".join(news_parts)
+        
+        return {
+            "historical_regime": historical_regime,
+            "technical_consensus": technical_consensus,
+            "key_levels": key_levels,
+            "news_sentiment": news_sentiment,
+            "symbol": best_symbol,
+            "current_price": spot,
+            "action": best_signal.get('action', 'WAIT'),
+            "confidence": best_confidence,
+            "trend": trend,
+            "momentum": momentum,
+            "raw_indicators": indicators,
+            "raw_news": news_summary[:3],
+        }
+
     async def analyze_market(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Analyze market data and return trading decision.
+        Analyze market data and return trading decision with detailed explainable reasoning.
         
         Args:
             payload: Compressed market data from build_grok_payload()
             
         Returns:
-            Dict with action, strike, entry, sl, target, predicted_spot, reasoning
+            Dict with action, strike, entry, sl, target, predicted_spot, and detailed reasoning fields
         """
         if not self.api_key:
             return {
@@ -439,25 +634,38 @@ class GrokService:
                 "sl": None,
                 "target": None,
                 "predicted_spot": None,
-                "reasoning": "Grok API not configured",
+                "confidence": 0,
+                "technical_reason": "Grok API not configured",
+                "news_reason": "",
+                "risk_reason": "",
+                "final_summary": "Grok API not configured",
+                "time_horizon_minutes": 0,
+                "trigger_condition": "",
             }
         
-        # Build system prompt for market analysis
-        system_prompt = """You are an expert options trader for Indian markets (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY).
-Analyze the provided market data and return a precise trading decision.
+        # Build the reasoning context
+        reasoning_ctx = self._build_reasoning_context(payload)
+        
+        # Build system prompt for market analysis with detailed reasoning requirements
+        system_prompt = """You are an expert quantitative options trader and risk manager for Indian markets (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY).
+Analyze the provided market data and output a JSON response with a DETAILED, step-by-step reasoning.
+
+NEVER use vague terms like "Insufficient Evidence", "Not enough data", or generic "Bearish/Bullish" without explanation.
+You MUST explain your exact thought process with specific indicator values and levels.
 
 DATA PROVIDED:
-- Hybrid data: Yahoo Finance 15m historical (60 days) + Fyers live spot
-- 20+ vectorized indicators per symbol (RSI, MACD, EMAs, Supertrend, ATR, Bollinger, ADX, etc.)
-- Local strategy engine signals (LONG_SETUP, SHORT_SETUP, WAIT, NO_TRADE)
-- News sentiment
+- Historical Regime: Trend context from Yahoo Finance 15m historical (60 days)
+- Technical Consensus: Aggregated view from 150+ indicators grouped by category
+- Key Levels: Critical support/resistance, EMAs, Bollinger Bands, ATR, VWAP
+- News Sentiment: Macro and market news with sentiment classification
 
 RULES:
-1. ONLY trade when historical trend aligns with live momentum
+1. ONLY trade when historical trend aligns with live momentum AND technical consensus supports it
 2. Use ATR for position sizing: SL = 1.5 ATR, Target = 3 ATR (2:1 R:R minimum)
 3. Select ATM or nearest OTM strike based on predicted move
 4. Consider news sentiment as confirmation, not primary signal
-5. Output MUST be valid JSON matching the schema exactly
+5. If WAIT, you MUST specify exactly what conditions you are waiting for
+6. Output MUST be valid JSON matching the schema exactly
 
 OUTPUT SCHEMA:
 {
@@ -469,21 +677,34 @@ OUTPUT SCHEMA:
   "target": number,
   "predicted_spot": number,
   "confidence": 0-1,
-  "reasoning": "concise explanation",
-  "time_horizon_minutes": number
+  "technical_reason": "Detailed explanation of trend, momentum, and key levels with specific indicator values",
+  "news_reason": "Explanation of how macro/news affected this decision",
+  "risk_reason": "Explanation of the risk-to-reward logic, position sizing, and invalidation levels",
+  "final_summary": "A 2-sentence summary of why you chose this direction",
+  "time_horizon_minutes": number,
+  "trigger_condition": "Specific entry trigger (e.g., 'Entry if 15m candle closes above 25890')"
 }"""
         
-        # Build user message with payload
+        # Build user message with the structured reasoning context
         import json
-        user_content = f"""Market scan at {payload.get('scan_time', 'unknown')}
+        user_content = f"""Based on this market context for {reasoning_ctx['symbol']}:
 
-SYMBOLS DATA:
-{json.dumps(payload.get('symbols', {}), indent=2)}
+HISTORICAL REGIME:
+{reasoning_ctx['historical_regime']}
 
-NEWS (top 5):
-{json.dumps(payload.get('news_summary', [])[:5], indent=2)}
+TECHNICAL CONSENSUS:
+{reasoning_ctx['technical_consensus']}
 
-Return ONLY the JSON decision for the BEST opportunity, or WAIT if none."""
+KEY LEVELS:
+{reasoning_ctx['key_levels']}
+
+NEWS SENTIMENT:
+{reasoning_ctx['news_sentiment']}
+
+CURRENT PRICE: {reasoning_ctx['current_price']}
+LOCAL ENGINE SIGNAL: {reasoning_ctx['action']} (confidence: {reasoning_ctx['confidence']:.2f})
+
+Provide your output in the exact JSON format specified. If the decision is WAIT, the trigger_condition must explain exactly what you are waiting for (e.g., "Waiting for RSI to cross above 50 and price to break 15m resistance at 25920")."""
         
         # Define response schema for structured output
         response_schema = {
@@ -497,10 +718,14 @@ Return ONLY the JSON decision for the BEST opportunity, or WAIT if none."""
                 "target": {"type": "number"},
                 "predicted_spot": {"type": "number"},
                 "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-                "reasoning": {"type": "string"},
+                "technical_reason": {"type": "string"},
+                "news_reason": {"type": "string"},
+                "risk_reason": {"type": "string"},
+                "final_summary": {"type": "string"},
                 "time_horizon_minutes": {"type": "number"},
+                "trigger_condition": {"type": "string"},
             },
-            "required": ["action", "symbol", "strike", "entry", "sl", "target", "predicted_spot", "confidence", "reasoning", "time_horizon_minutes"],
+            "required": ["action", "symbol", "strike", "entry", "sl", "target", "predicted_spot", "confidence", "technical_reason", "news_reason", "risk_reason", "final_summary", "time_horizon_minutes", "trigger_condition"],
         }
         
         result = await self.structured_completion(
@@ -510,7 +735,7 @@ Return ONLY the JSON decision for the BEST opportunity, or WAIT if none."""
             ],
             response_schema=response_schema,
             temperature=0.1,
-            max_tokens=2048,
+            max_tokens=3000,
         )
         
         if not result.success:
@@ -523,7 +748,13 @@ Return ONLY the JSON decision for the BEST opportunity, or WAIT if none."""
                 "sl": None,
                 "target": None,
                 "predicted_spot": None,
-                "reasoning": f"Grok error: {result.error}",
+                "confidence": 0,
+                "technical_reason": f"Grok error: {result.error}",
+                "news_reason": "",
+                "risk_reason": "",
+                "final_summary": "Grok API error",
+                "time_horizon_minutes": 0,
+                "trigger_condition": "",
             }
         
         # Parse the structured response
@@ -545,7 +776,13 @@ Return ONLY the JSON decision for the BEST opportunity, or WAIT if none."""
             "sl": None,
             "target": None,
             "predicted_spot": None,
-            "reasoning": "Parse error",
+            "confidence": 0,
+            "technical_reason": "Parse error",
+            "news_reason": "",
+            "risk_reason": "",
+            "final_summary": "Failed to parse Grok response",
+            "time_horizon_minutes": 0,
+            "trigger_condition": "",
         }
 
     async def health_check(self) -> Dict[str, Any]:

@@ -12,6 +12,7 @@ import {
   isFyersUnreachable,
   isAuthError,
 } from "@/lib/api-client";
+import type { GrokDecision } from "@/lib/api";
 
 const FYERS_STATUS_KEY = "/api/v1/fyers/status";
 
@@ -476,7 +477,7 @@ export interface ScannerStatusResponse {
   next_scan: string;
   time_to_next_seconds: number;
   signals: Record<string, any>;
-  grok_decision: any | null;
+  grok_decision: GrokDecision | null;
   scan_duration_ms: number | null;
   is_scanning: boolean;
   data_sources: {
