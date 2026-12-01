@@ -352,7 +352,7 @@ function RsiChart({ data }: { data: RsiPoint[] }) {
 }
 
 export function TechnicalAnalysisPanel() {
-  const { isLoading, isError, error } = useAISignals(["NIFTY", "BANKNIFTY"]);
+  const { signals, isLoading, isError, error } = useAISignals(["NIFTY", "BANKNIFTY"]);
   const {
     candles,
     isLoading: candlesLoading,
@@ -364,16 +364,21 @@ export function TechnicalAnalysisPanel() {
   const indicators = useMemo(() => computeIndicators(normalized), [normalized]);
   const rsiSeries = useMemo(() => buildRsiSeries(normalized), [normalized]);
 
+  // Use backend RSI from AI signals for perfect sync with AISignalCard
+  const backendSignal = signals[0];
+  const backendRsi = backendSignal?.rsi ?? null;
+  const backendEmaTrend = backendSignal?.ema_trend ?? "NEUTRAL";
+
   const errorMessage = error || candlesErrorText || null;
   const hasError = Boolean(isError || candlesError);
 
-  // Determine indicator signals
+  // Determine indicator signals using backend RSI for consistency
   const rsiSignal: "bullish" | "bearish" | "neutral" =
-    indicators.rsi === null
+    backendRsi === null
       ? "neutral"
-      : indicators.rsi > 70
+      : backendRsi > 70
         ? "bearish"
-        : indicators.rsi < 30
+        : backendRsi < 30
           ? "bullish"
           : "neutral";
 
@@ -394,7 +399,7 @@ export function TechnicalAnalysisPanel() {
           </div>
           <div className="flex items-center gap-2 text-sm text-text-muted">
             <span className="px-2 py-0.5 rounded bg-card-bg text-text-secondary">
-              {indicators.rsi !== null ? `RSI: ${indicators.rsi.toFixed(1)}` : "RSI--"}
+              {backendRsi !== null ? `RSI: ${backendRsi.toFixed(1)}` : "RSI--"}
             </span>
           </div>
         </div>
@@ -428,11 +433,11 @@ export function TechnicalAnalysisPanel() {
             <div className="glass rounded-xl border border-glow-border p-3">
               <p className="text-[10px] text-text-secondary uppercase tracking-wider">RSI</p>
               <p className={`font-mono font-semibold ${rsiSignal === "bullish" ? "text-neon-green" : rsiSignal === "bearish" ? "text-neon-red" : "text-neon-orange"} text-lg`}>
-                {indicators.rsi !== null ? indicators.rsi.toFixed(1) : "N/A"}
-                {indicators.rsi !== null
-                  ? indicators.rsi > 70
+                {backendRsi !== null ? backendRsi.toFixed(1) : "N/A"}
+                {backendRsi !== null
+                  ? backendRsi > 70
                     ? " → OVERBOUGHT"
-                    : indicators.rsi < 30
+                    : backendRsi < 30
                       ? " → OVERSOLD"
                       : " → NEUTRAL"
                   : ""}
@@ -442,6 +447,12 @@ export function TechnicalAnalysisPanel() {
               <p className="text-[10px] text-text-secondary uppercase tracking-wider">MACD</p>
               <p className={`font-mono font-semibold ${macdSignal === "bullish" ? "text-neon-green" : macdSignal === "bearish" ? "text-neon-red" : "text-neon-orange"} text-lg`}>
                 {indicators.macd.macd !== null ? "Active" : "Waiting"}
+              </p>
+            </div>
+            <div className="glass rounded-xl border border-glow-border p-3">
+              <p className="text-[10px] text-text-secondary uppercase tracking-wider">EMA Trend</p>
+              <p className={`font-mono font-semibold ${backendEmaTrend === "BULLISH" ? "text-neon-green" : backendEmaTrend === "BEARISH" ? "text-neon-red" : "text-neon-orange"} text-lg`}>
+                {backendEmaTrend}
               </p>
             </div>
             <div className="glass rounded-xl border border-glow-border p-3">

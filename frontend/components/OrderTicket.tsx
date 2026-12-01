@@ -2,9 +2,18 @@
 
 import { motion } from "framer-motion";
 import { ShoppingBag, TrendingUp, Target, Shield, Radio, Check, AlertCircle, X, Maximize2, Loader2 } from "lucide-react";
-import { useState, useCallback, useEffect } from "react";
-import { useCandles, useMarketQuotes, useMarketStatus, formatFyersSymbol } from "@/lib/hooks";
+import { useState, useCallback, useEffect, useMemo } from "react";
+import { useCandles, useMarketQuotes, useMarketStatus } from "@/lib/hooks";
 import { fetchWithTimeout, getBackendApiUrl } from "@/lib/api-client";
+
+// Map display symbols to Fyers symbols for quote fetching
+const SYMBOL_TO_FYERS: Record<string, string> = {
+  "NIFTY 50": "NSE:NIFTY50-INDEX",
+  "BANKNIFTY": "NSE:NIFTYBANK-INDEX",
+  "FINNIFTY": "NSE:FINNIFTY-INDEX",
+  "MIDCPNIFTY": "NSE:MIDCPNIFTY-INDEX",
+  "SENSEX": "BSE:SENSEX-INDEX",
+};
 
 export function OrderTicket() {
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
@@ -29,10 +38,12 @@ export function OrderTicket() {
   const { status: marketStatus } = useMarketStatus();
   const isMarketOpen = marketStatus?.is_open || false;
 
-  // Get quotes for live price
-  const { quotes, isLoading: quotesLoading } = useMarketQuotes([selectedSymbol]);
-  const fyersSymbol = formatFyersSymbol(selectedSymbol);
-  const quote = quotes[fyersSymbol] || quotes[selectedSymbol];
+  // Get Fyers symbol for quote fetching
+  const fyersSymbol = useMemo(() => SYMBOL_TO_FYERS[selectedSymbol] || selectedSymbol, [selectedSymbol]);
+
+  // Get quotes for live price using Fyers symbol
+  const { quotes, isLoading: quotesLoading } = useMarketQuotes([fyersSymbol]);
+  const quote = quotes[fyersSymbol];
 
   // Auto-fill price from LTP when available
   const handlePriceFromLTP = useCallback(() => {
@@ -401,12 +412,12 @@ export function OrderTicket() {
         {/* Place Order Button */}
         <motion.button
           onClick={handleSubmit}
-          disabled={isSubmitting}
+          disabled={isSubmitting || (mode === "LIVE" && !isMarketOpen)}
           whileHover={{ scale: 1.02, boxShadow: "0 0 25px rgba(249, 115, 22, 0.5)" }}
           whileTap={{ scale: 0.98 }}
           className={`w-full py-3.5 rounded-xl font-bold text-lg shadow-glow-orange transition-all duration-300 flex items-center justify-center gap-2 ${
-            isSubmitting 
-              ? "bg-gradient-to-r from-neon-orange/50 to-neon-red/50 cursor-not-allowed" 
+            isSubmitting || (mode === "LIVE" && !isMarketOpen)
+              ? "bg-gradient-to-r from-neon-orange/50 to-neon-red/50 cursor-not-allowed"
               : mode === "LIVE"
                 ? "bg-gradient-to-r from-neon-red to-neon-orange text-white"
                 : "bg-gradient-to-r from-neon-green to-neon-cyan text-true-black"
@@ -416,6 +427,11 @@ export function OrderTicket() {
             <>
               <Loader2 className="w-5 h-5 animate-spin" strokeWidth={2.5} />
               Placing Order...
+            </>
+          ) : mode === "LIVE" && !isMarketOpen ? (
+            <>
+              <AlertCircle className="w-5 h-5" strokeWidth={2.5} />
+              Market Closed - LIVE Disabled
             </>
           ) : (
             <>
