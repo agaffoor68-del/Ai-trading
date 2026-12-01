@@ -381,11 +381,15 @@ export function BrainAnimation({
   speed = 1,
   aiActive = true,
   reducedMotion = false,
+  height = 420,
+  interactive = true,
 }: {
   className?: string;
   speed?: number;
   aiActive?: boolean;
   reducedMotion?: boolean;
+  height?: number | string;
+  interactive?: boolean;
 }) {
   const { signals, isFyersConnected } = useAISignals();
   const { quotes } = useMarketQuotes(["NSE:NIFTY50-INDEX", "NSE:NIFTYBANK-INDEX"]);
@@ -413,13 +417,14 @@ export function BrainAnimation({
       aria-label="3D brain showing live market data and AI signal activity"
       style={{
         width: "100%",
-        height: "420px",
-        background: "var(--background)",
+        height: typeof height === "number" ? `${height}px` : height,
+        background: "transparent",
         borderRadius: "12px",
         overflow: "hidden",
-        marginTop: "1rem",
+        marginTop: 0,
         position: "relative",
-        boxShadow: "var(--panel-shadow)",
+        boxShadow: "none",
+        pointerEvents: interactive ? "auto" : "none",
       }}
     >
       <Canvas

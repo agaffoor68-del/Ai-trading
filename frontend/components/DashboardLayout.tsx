@@ -10,7 +10,6 @@ import { SymbolProvider, useSelectedSymbol } from "@/lib/symbol-context";
 import { OptionsChain } from "./OptionsChain";
 import { AISignalCard } from "./AISignalCard";
 import { OrderTicket } from "./OrderTicket";
-import { BrainAnimation } from "./BrainAnimation";
 import { TechnicalAnalysisPanel } from "./TechnicalAnalysisPanel";
 import { AINewsIntelligence } from "./AINewsIntelligence";
 import { AILearningCenter } from "./AILearningCenter";
@@ -53,7 +52,7 @@ export function DashboardLayout() {
               <MainChart />
             </div>
             
-            {/* Column 3: AI Signal + Technical Analysis + News + Learning + Order Ticket + Brain Animation (spans 12 cols on desktop, full width on mobile) */}
+            {/* Column 3: AI Signal + Technical Analysis + News + Learning + Order Ticket (BrainAnimation integrated inside AISignalCard) */}
             <div className="lg:col-span-12 card glass panel space-y-4">
               <div className="flex flex-col lg:flex-row gap-4">
                 <div className="lg:w-1/6 space-y-4">
@@ -70,13 +69,6 @@ export function DashboardLayout() {
                 </div>
                 <div className="lg:w-1/6 space-y-4">
                   <OrderTicket />
-                </div>
-                <div className="lg:w-1/6 space-y-4">
-                  <BrainAnimation 
-                    className="glass rounded-2xl border border-glow-border p-4 bg-card-bg/50"
-                    aiActive={true}
-                    speed={1}
-                  />
                 </div>
               </div>
             </div>

@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { Brain, Zap, X, Check, Settings, SlidersHorizontal, AlertCircle, Wifi, Loader2 } from "lucide-react";
 import { useAISignals, SERVER_WAKING_MESSAGE } from "@/lib/hooks";
+import { BrainAnimation } from "./BrainAnimation";
 
 export function AISignalCard() {
   const { signals, isLoading, isError, error, isFyersNotConnected, isServerWakingUp: wakingUp, mutate } = useAISignals(["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"]);
@@ -41,6 +42,21 @@ export function AISignalCard() {
   const signalCandles = Number(signal?.candles) || 0;
   const signalDataAvailable = signal?.data_available !== false;
 
+  // Subtle 3D brain backdrop rendered inside the card (right side, behind text).
+  // Shows "active AI processing" while data loads and remains subtle when a
+  // signal is already displayed.
+  function BrainBackdrop({ active = true }: { active?: boolean }) {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute right-0 top-0 h-full w-1/3 opacity-20"
+        style={{ zIndex: 0 }}
+      >
+        <BrainAnimation height="100%" interactive={false} aiActive={active} speed={1} reducedMotion={false} />
+      </div>
+    );
+  }
+
   // Loading state
   if (isLoading) {
     return (
@@ -48,9 +64,10 @@ export function AISignalCard() {
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5, delay: 0.5 }}
-        className="glass rounded-2xl border border-glow-border overflow-hidden h-full min-h-[300px] flex flex-col"
+        className="glass rounded-2xl border border-glow-border overflow-hidden h-full min-h-[300px] flex flex-col relative"
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-glow-border bg-card-bg/50">
+        <BrainBackdrop active />
+        <div className="relative z-10 flex items-center justify-between px-5 py-4 border-b border-glow-border bg-card-bg/50">
           <div className="flex items-center gap-2">
             <Brain className="w-5 h-5 text-neon-purple" strokeWidth={2.5} />
             <h3 className="font-semibold text-white">Grok AI Radar</h3>
@@ -59,7 +76,7 @@ export function AISignalCard() {
             <span className="text-[10px] px-2 py-0.5 rounded bg-neon-orange/20 text-neon-orange font-medium animate-pulse">LOADING</span>
           </div>
         </div>
-        <div className="flex-1 flex items-center justify-center">
+        <div className="relative z-10 flex-1 flex items-center justify-center">
           <div className="flex flex-col items-center gap-3 text-text-secondary">
             <span className="animate-spin">⏳</span>
             <span>Loading AI signals...</span>
@@ -166,9 +183,11 @@ export function AISignalCard() {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, delay: 0.5 }}
-      className="glass rounded-2xl border border-glow-border overflow-hidden h-full min-h-[300px] flex flex-col"
+      className="glass rounded-2xl border border-glow-border overflow-hidden h-full min-h-[300px] flex flex-col relative"
     >
-      {/* Header */}
+      <BrainBackdrop active={!dataUnavailable} />
+      <div className="relative z-10">
+        {/* Header */}
       <div className="flex items-center justify-between px-5 py-4 border-b border-glow-border bg-card-bg/50">
         <div className="flex items-center gap-2">
           <Brain className="w-5 h-5 text-neon-purple" strokeWidth={2.5} />
@@ -293,6 +312,7 @@ export function AISignalCard() {
         </div>
         </>
       )}
+      </div>
     </motion.div>
   );
 }
