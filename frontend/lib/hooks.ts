@@ -78,7 +78,7 @@ function handleApiError(payload: unknown, status: number): Error & { code?: stri
   return error;
 }
 
-const createFetcher = <T,>(key: string, directBackend = false) => async (): Promise<T> => {
+export const createFetcher = <T,>(key: string, directBackend = false) => async (): Promise<T> => {
   const url = directBackend ? getBackendApiUrl(key) : key;
   const response = await fetchWithTimeout(url, { credentials: directBackend ? "omit" : "same-origin" });
   if (!response.ok) {
@@ -469,6 +469,32 @@ export function useIndicatorLibrary(params: {
     total: data?.total ?? 0, libraryTotal: data?.library_total ?? 169,
     isLoading, isError: !!error, error: (error as any)?.message, mutate,
   };
+}
+
+export interface ScannerStatusResponse {
+  last_scan: string | null;
+  next_scan: string;
+  time_to_next_seconds: number;
+  signals: Record<string, any>;
+  grok_decision: any | null;
+  scan_duration_ms: number | null;
+  is_scanning: boolean;
+  data_sources: {
+    historical: string;
+    live: string;
+    merged: boolean;
+  };
+  timestamp: string;
+}
+
+/** Fetch AI Scanner status with countdown timer. */
+export function useScannerStatus() {
+  const { data, error, isLoading, mutate } = useSWR<ScannerStatusResponse>(
+    "/api/v1/market/ai/scanner/status",
+    createFetcher<ScannerStatusResponse>("/api/v1/market/ai/scanner/status"),
+    { refreshInterval: 10000, revalidateOnFocus: true, dedupingInterval: 5000 }
+  );
+  return { data, isLoading, isError: !!error, error: (error as any)?.message, mutate };
 }
 
 export interface IndicatorCalculationResponse {

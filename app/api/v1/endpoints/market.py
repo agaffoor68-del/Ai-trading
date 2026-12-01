@@ -1404,3 +1404,56 @@ async def get_ai_signals(
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Failed to generate AI signals: {str(e)}")
+
+
+@router.get("/ai/scanner/status", tags=["market-data"])
+async def get_ai_scanner_status():
+    """
+    Get AI Scanner status including last scan time, next scan countdown,
+    and latest Grok decision.
+    """
+    from app.services.redis_ws import redis_tick_store
+    import json
+    
+    # Try to get from Redis cache
+    scan_info = None
+    if redis_tick_store.is_connected():
+        try:
+            cached = await redis_tick_store._client.get("ai_scanner:last_scan")
+            if cached:
+                scan_info = json.loads(cached)
+        except Exception as e:
+            logger.debug(f"Failed to read scanner status from Redis: {e}")
+    
+    # Calculate next scan time (5-minute intervals)
+    from app.core.datetime_utils import now_ist
+    now = now_ist()
+    # Round up to next 5-minute boundary
+    minutes_past = now.minute % 5
+    seconds_past = now.second + now.microsecond / 1_000_000
+    if minutes_past == 0 and seconds_past == 0:
+        next_scan = now
+    else:
+        next_scan = now.replace(second=0, microsecond=0) + timedelta(minutes=(5 - minutes_past))
+    
+    time_to_next = (next_scan - now).total_seconds()
+    
+    return {
+        "last_scan": scan_info.get("last_scan") if scan_info else None,
+        "next_scan": next_scan.isoformat(),
+        "time_to_next_seconds": max(0, int(time_to_next)),
+        "signals": scan_info.get("signals") if scan_info else {},
+        "grok_decision": scan_info.get("grok_decision") if scan_info else None,
+        "scan_duration_ms": scan_info.get("scan_duration_ms") if scan_info else None,
+        "is_scanning": time_to_next > 290,  # True if more than 4:50 until next scan
+        "data_sources": {
+            "historical": "Yahoo Finance",
+            "live": "Fyers WebSocket",
+            "merged": True,
+        },
+        "timestamp": now.isoformat(),
+    }
+
+
+# Import timedelta for the endpoint
+from datetime import timedelta

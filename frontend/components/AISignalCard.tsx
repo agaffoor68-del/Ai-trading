@@ -1,9 +1,12 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Brain, Zap, X, Check, Settings, SlidersHorizontal, AlertCircle, Wifi, Loader2 } from "lucide-react";
+import { Brain, Zap, X, Check, Settings, SlidersHorizontal, AlertCircle, Wifi, Loader2, Clock, Radio, Database, Waves, CheckCircle, ExternalLink, RefreshCw } from "lucide-react";
 import { useAISignals, SERVER_WAKING_MESSAGE } from "@/lib/hooks";
 import { BrainAnimation } from "./BrainAnimation";
+import { useEffect, useState } from "react";
+import useSWR from "swr";
+import { createFetcher } from "@/lib/hooks";
 
 export function AISignalCard() {
   const { signals, isLoading, isError, error, isFyersNotConnected, isServerWakingUp: wakingUp, mutate } = useAISignals(["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"]);
@@ -34,269 +37,395 @@ export function AISignalCard() {
   const signalTimestamp = signal?.timestamp ? new Date(signal.timestamp).toLocaleTimeString() : "—";
   const signalRegime = signal?.regime || "unknown";
   const signalRegimeLabel = signal?.regime_label || "Unknown";
-  const signalRegimeConfidence = signal?.regime_confidence !== undefined ? Number(signal.regime_confidence) : 0;
-  const signalReason = signal?.reason || "No reason available";
-  const signalSupporting = Array.isArray(signal?.supporting_indicators) ? signal.supporting_indicators : [];
-  const signalConflicting = Array.isArray(signal?.conflicting_indicators) ? signal.conflicting_indicators : [];
-  const signalRiskReward = signal?.risk_reward_ratio !== undefined ? Number(signal.risk_reward_ratio) : null;
-  const signalCandles = Number(signal?.candles) || 0;
-  const signalDataAvailable = signal?.data_available !== false;
+  const signalRegimeConfidence = signal?.regime_confidence || 0;
+  const supportingIndicators = signal?.supporting_indicators || [];
+  const conflictingIndicators = signal?.conflicting_indicators || [];
+  const signalReason = signal?.reason || "";
+  const riskRewardRatio = signal?.risk_reward_ratio;
+  const bullishAgreement = signal?.bullish_agreement || 0;
+  const bearishAgreement = signal?.bearish_agreement || 0;
+  const dataFreshness = signal?.data_freshness || [];
 
-  // Subtle 3D brain backdrop rendered inside the card (right side, behind text).
-  // Shows "active AI processing" while data loads and remains subtle when a
-  // signal is already displayed.
-  function BrainBackdrop({ active = true }: { active?: boolean }) {
-    return (
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute right-0 top-0 h-full w-1/3 opacity-20"
-        style={{ zIndex: 0 }}
-      >
-        <BrainAnimation height="100%" interactive={false} aiActive={active} speed={1} reducedMotion={false} />
-      </div>
-    );
-  }
+  // --- NEW: Scanner status hook ---
+  const { data: scannerStatus, isLoading: scannerLoading } = useSWR<any>(
+    "/api/v1/market/ai/scanner/status",
+    createFetcher<any>("/api/v1/market/ai/scanner/status"),
+    { refreshInterval: 10000, revalidateOnFocus: true, dedupingInterval: 5000 }
+  );
 
-  // Loading state
-  if (isLoading) {
+  // Countdown timer state
+  const [timeToNext, setTimeToNext] = useState<number>(0);
+  
+  useEffect(() => {
+    if (!scannerStatus?.time_to_next_seconds) return;
+    setTimeToNext(scannerStatus.time_to_next_seconds);
+    
+    const interval = setInterval(() => {
+      setTimeToNext(prev => {
+        const next = prev - 1;
+        if (next <= 0) {
+          // Trigger refresh when countdown hits zero
+          mutate();
+          return 0;
+        }
+        return next;
+      });
+    }, 1000);
+    
+    return () => clearInterval(interval);
+  }, [scannerStatus?.time_to_next_seconds, mutate]);
+
+  // Format countdown as MM:SS
+  const formatCountdown = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  // Data source badges from scanner status
+  const dataSources = scannerStatus?.data_sources || {
+    historical: "Yahoo Finance",
+    live: "Fyers WebSocket",
+    merged: true,
+  };
+
+  // Last scan info
+  const lastScan = scannerStatus?.last_scan 
+    ? new Date(scannerStatus.last_scan).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })
+    : "—";
+  
+  const grokDecision = scannerStatus?.grok_decision;
+  const scanDuration = scannerStatus?.scan_duration_ms;
+
+  if (showConnectCard) {
     return (
       <motion.div
+        className="glass rounded-2xl p-6 text-center"
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, delay: 0.5 }}
-        className="glass rounded-2xl border border-glow-border overflow-hidden h-full min-h-[300px] flex flex-col relative"
       >
-        <BrainBackdrop active />
-        <div className="relative z-10 flex items-center justify-between px-5 py-4 border-b border-glow-border bg-card-bg/50">
-          <div className="flex items-center gap-2">
-            <Brain className="w-5 h-5 text-neon-purple" strokeWidth={2.5} />
-            <h3 className="font-semibold text-white">Grok AI Radar</h3>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] px-2 py-0.5 rounded bg-neon-orange/20 text-neon-orange font-medium animate-pulse">LOADING</span>
-          </div>
-        </div>
-        <div className="relative z-10 flex-1 flex items-center justify-center">
-          <div className="flex flex-col items-center gap-3 text-text-secondary">
-            <span className="animate-spin">⏳</span>
-            <span>Loading AI signals...</span>
-          </div>
-        </div>
+        <Wifi className="h-12 w-12 mx-auto text-neon-orange mb-4" strokeWidth={1.5} />
+        <h3 className="font-semibold text-white mb-2">Fyers Not Connected</h3>
+        <p className="text-text-secondary text-sm mb-6">
+          Connect your Fyers account to enable live market data and AI signals.
+        </p>
+        <motion.button
+          onClick={() => window.location.href = "/broker-connect"}
+          whileHover={{ scale: 1.02 }}
+          whileTap={{ scale: 0.98 }}
+          className="px-6 py-3 rounded-xl bg-gradient-to-r from-neon-cyan to-neon-purple text-true-black font-bold shadow-glow-cyan"
+        >
+          Connect Fyers
+        </motion.button>
       </motion.div>
     );
   }
 
-  // Error state
+  if (wakingUp) {
+    return (
+      <motion.div
+        className="glass rounded-2xl p-8 text-center"
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+      >
+        <Loader2 className="h-10 w-10 mx-auto text-neon-cyan animate-spin mb-4" strokeWidth={2} />
+        <h3 className="font-semibold text-white mb-2">Waking Up Server...</h3>
+        <p className="text-text-secondary text-sm">{SERVER_WAKING_MESSAGE}</p>
+      </motion.div>
+    );
+  }
+
+  if (isLoading && !signal) {
+    return (
+      <motion.div
+        className="glass rounded-2xl p-8 text-center"
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+      >
+        <BrainAnimation className="mx-auto mb-4" height={60} />
+        <p className="text-text-secondary">Loading AI signals...</p>
+      </motion.div>
+    );
+  }
+
   if (isError) {
     return (
       <motion.div
+        className="glass rounded-2xl p-6 text-center text-neon-red"
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, delay: 0.5 }}
-        className="glass rounded-2xl border border-glow-border overflow-hidden h-full min-h-[300px] flex flex-col"
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-glow-border bg-card-bg/50">
-          <div className="flex items-center gap-2">
-            <Brain className="w-5 h-5 text-neon-purple" strokeWidth={2.5} />
-            <h3 className="font-semibold text-white">Grok AI Radar</h3>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] px-2 py-0.5 rounded bg-neon-red/20 text-neon-red font-medium">ERROR</span>
-          </div>
-        </div>
-        <div className="flex-1 flex items-center justify-center p-4">
-          <div className="text-center text-text-secondary max-w-sm">
-            {wakingUp ? (
-              <>
-                <Loader2 className="w-7 h-7 mx-auto mb-3 text-neon-cyan animate-spin" strokeWidth={2.5} />
-                <p className="font-medium text-white mb-1">{SERVER_WAKING_MESSAGE}</p>
-                <p className="text-sm text-text-muted">The backend is spinning up. This can take a few seconds.</p>
-              </>
-            ) : (
-              <>
-                <p className="mb-2">{showConnectCard ? "Fyers is not connected" : "Failed to load AI signals"}</p>
-                <p className={`text-sm mb-4 ${showConnectCard ? "text-neon-orange/90" : "text-neon-red/80"}`}>
-                  {showConnectCard ? "Connect your Fyers account to generate AI signals." : error}
-                </p>
-                {showConnectCard && (
-                  <motion.a
-                    href="/broker-connect"
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-neon-cyan to-neon-purple text-true-black font-bold transition-all duration-300 shadow-glow-cyan hover:opacity-90"
-                  >
-                    <Wifi className="w-4 h-4" strokeWidth={2.5} />
-                    Connect Fyers
-                  </motion.a>
-                )}
-              </>
-            )}
-          </div>
-        </div>
+        <AlertCircle className="h-10 w-10 mx-auto mb-3" strokeWidth={2} />
+        <h3 className="font-semibold text-white mb-1">Failed to Load Signals</h3>
+        <p className="text-text-secondary text-sm mb-4">{error || "Unknown error"}</p>
+        <motion.button
+          onClick={() => mutate()}
+          whileHover={{ scale: 1.02 }}
+          whileTap={{ scale: 0.98 }}
+          className="px-4 py-2 rounded-lg bg-neon-red/20 border border-neon-red/30 text-neon-red text-sm font-medium hover:bg-neon-red/30 transition-colors"
+        >
+          <RefreshCw className="w-4 h-4 inline mr-1" strokeWidth={2} />
+          Retry
+        </motion.button>
       </motion.div>
     );
   }
 
-  // No data state (backend not ready or no Fyers connection)
-  if (!signal) {
-    return (
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, delay: 0.5 }}
-        className="glass rounded-2xl border border-glow-border overflow-hidden h-full min-h-[300px] flex flex-col"
-      >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-glow-border bg-card-bg/50">
-          <div className="flex items-center gap-2">
-            <Brain className="w-5 h-5 text-neon-purple" strokeWidth={2.5} />
-            <h3 className="font-semibold text-white">Grok AI Radar</h3>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] px-2 py-0.5 rounded bg-neon-orange/20 text-neon-orange font-medium">NO DATA</span>
-          </div>
-        </div>
-        <div className="flex-1 flex items-center justify-center">
-          <div className="text-center text-text-muted max-w-sm">
-            <AlertCircle className="w-10 h-10 mx-auto mb-3 text-neon-orange/50" strokeWidth={2} />
-            <p className="font-medium text-white mb-1">No AI signals available</p>
-            <p className="text-sm mb-4">Connect Fyers and enable AI signals in settings</p>
-            {showConnectCard && (
-              <motion.a
-                href="/broker-connect"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-neon-cyan to-neon-purple text-true-black font-bold transition-all duration-300 shadow-glow-cyan hover:opacity-90"
-              >
-                <Wifi className="w-4 h-4" strokeWidth={2.5} />
-                Connect Fyers
-              </motion.a>
-            )}
-          </div>
-        </div>
-      </motion.div>
-    );
-  }
+  // Determine signal tone
+  const getSignalTone = (action: string) => {
+    switch ((action || "").toUpperCase()) {
+      case "BUY":
+      case "STRONG_BUY":
+      case "LONG_SETUP":
+        return { text: "text-neon-green", bg: "bg-neon-green/15 border-neon-green/30", icon: "📈" };
+      case "SELL":
+      case "STRONG_SELL":
+      case "SHORT_SETUP":
+        return { text: "text-neon-red", bg: "bg-neon-red/15 border-neon-red/30", icon: "📉" };
+      default:
+        return { text: "text-neon-orange", bg: "bg-neon-orange/15 border-neon-orange/30", icon: "⏸️" };
+    }
+  };
 
-  // Has signal - display it
+  const tone = getSignalTone(signalAction);
+
   return (
     <motion.div
+      className="glass rounded-2xl overflow-hidden"
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5, delay: 0.5 }}
-      className="glass rounded-2xl border border-glow-border overflow-hidden h-full min-h-[300px] flex flex-col relative"
+      transition={{ duration: 0.5 }}
     >
-      <BrainBackdrop active={!dataUnavailable} />
-      <div className="relative z-10">
-        {/* Header */}
-      <div className="flex items-center justify-between px-5 py-4 border-b border-glow-border bg-card-bg/50">
-        <div className="flex items-center gap-2">
-          <Brain className="w-5 h-5 text-neon-purple" strokeWidth={2.5} />
-          <h3 className="font-semibold text-white">Grok AI Radar</h3>
+      {/* Header with Scanner Status */}
+      <div className="p-4 border-b border-glass-border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2 rounded-xl bg-neon-purple/20">
+            <Brain className="w-5 h-5 text-neon-purple" strokeWidth={2} />
+          </div>
+          <div>
+            <h3 className="font-semibold text-white">Grok AI Radar</h3>
+            <p className="text-[11px] text-text-muted">
+              Hybrid: Yahoo Historical + Fyers Live → Vectorized Indicators → Grok Decision
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <span
-            className={`text-[10px] px-2 py-0.5 rounded font-medium flex items-center gap-1 ${
-              dataUnavailable
-                ? "bg-neon-orange/20 text-neon-orange"
-                : "bg-neon-green/20 text-neon-green"
-            }`}
+
+        {/* Countdown Timer */}
+        <div className="flex items-center gap-4 flex-wrap">
+          <motion.div
+            className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-neon-cyan/10 border border-neon-cyan/30"
+            animate={{ boxShadow: ["0 0 0px neon-cyan", "0 0 10px neon-cyan", "0 0 0px neon-cyan"] }}
+            transition={{ duration: 2, repeat: Infinity }}
           >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                dataUnavailable ? "bg-neon-orange" : "bg-neon-green animate-pulse-glow"
-              }`}
-            />
-            {dataUnavailable ? "NO DATA" : "LIVE"}
+            <Clock className="w-4 h-4 text-neon-cyan" strokeWidth={2} />
+            <span className="font-mono font-bold text-neon-cyan text-sm">
+              Next Scan: {formatCountdown(timeToNext)}
+            </span>
+          </motion.div>
+
+          {/* Live Badge */}
+          <span className="px-2 py-1 rounded-full bg-neon-green/10 border border-neon-green/30 text-neon-green text-[10px] font-medium flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-neon-green animate-pulse" />
+            LIVE
           </span>
         </div>
       </div>
 
-      {dataUnavailable ? (
-        <div className="flex-1 flex items-center justify-center p-5">
-          <div className="text-center text-text-muted max-w-sm">
-            <AlertCircle className="w-10 h-10 mx-auto mb-3 text-neon-orange/60" strokeWidth={2} />
-            <p className="font-medium text-white mb-1">Data unavailable</p>
-            <p className="text-sm mb-1">{signal.symbol}</p>
-            <p className="text-sm">
-              {signal.message || "No candle history was returned for this symbol."}
-            </p>
-            {signal.timestamp && (
-              <p className="mt-3 text-[11px]">
-                Checked at{" "}
-                {new Date(signal.timestamp).toLocaleTimeString("en-IN", {
-                  timeZone: "Asia/Kolkata",
-                })}
-              </p>
-            )}
-            {showConnectCard && (
-              <motion.a
-                href="/broker-connect"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-neon-cyan to-neon-purple text-true-black font-bold transition-all duration-300 shadow-glow-cyan hover:opacity-90"
-              >
-                <Wifi className="w-4 h-4" strokeWidth={2.5} />
-                Connect Fyers
-              </motion.a>
-            )}
-          </div>
-        </div>
-      ) : (
-        <>
-      {/* Signal Content */}
-      <div className="flex-1 p-5 flex flex-col justify-center">
-        {/* Signal Type & Instrument */}
-        <div className="mb-5">
-          <div className="flex items-center gap-3 mb-2">
-            <motion.span
-              className={`px-3 py-1 rounded-full text-xs font-bold ${signal.signal === "BUY" ? "bg-neon-green/20 text-neon-green border border-neon-green/30" : signal.signal === "SELL" ? "bg-neon-red/20 text-neon-red border border-neon-red/30" : "bg-neon-orange/20 text-neon-orange border border-neon-orange/30"}`}
-              animate={signal.signal === "BUY" ? { boxShadow: ["0 0 0 0 rgba(0, 255, 102, 0.4)", "0 0 0 8px rgba(0, 255, 102, 0)"] } : signal.signal === "SELL" ? { boxShadow: ["0 0 0 0 rgba(255, 0, 60, 0.4)", "0 0 0 8px rgba(255, 0, 60, 0)"] } : undefined}
-              transition={{ duration: 2, repeat: Infinity }}
-            >
-              {signal.signal}
-            </motion.span>
-            <Zap className="w-4 h-4 text-neon-orange animate-pulse" strokeWidth={2.5} />
-          </div>
-          <p className="text-2xl font-bold text-white tracking-tight">{signal.symbol}</p>
-        </div>
+      {/* Data Source Badges */}
+      <div className="px-4 py-2 border-b border-glass-border bg-glass-bg/50 flex flex-wrap items-center gap-2">
+        <span className="text-[10px] text-text-muted uppercase tracking-wider">Data Sources:</span>
+        <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-neon-purple/10 border border-neon-purple/30 text-neon-purple flex items-center gap-1">
+          <Database className="w-3 h-3" strokeWidth={2} />
+          Historical: {dataSources.historical}
+        </span>
+        <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-neon-cyan/10 border border-neon-cyan/30 text-neon-cyan flex items-center gap-1">
+          <Waves className="w-3 h-3" strokeWidth={2} />
+          Live: {dataSources.live}
+        </span>
+        <span className={`px-2 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 ${
+          dataSources.merged
+            ? "bg-neon-green/10 border border-neon-green/30 text-neon-green"
+            : "bg-neon-red/10 border border-neon-red/30 text-neon-red"
+        }`}>
+          <CheckCircle className="w-3 h-3" strokeWidth={2} />
+          Merged: {dataSources.merged ? "✅" : "❌"}
+        </span>
+      </div>
 
-        {/* Confidence */}
-        <div className="mb-5">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-sm text-text-secondary">Confidence Score</span>
-            <span className="font-mono font-bold text-neon-cyan text-glow-cyan">{confidenceLabel}</span>
-          </div>
-          <div className="h-2 bg-card-bg rounded-full overflow-hidden">
+      {/* Main Signal Card */}
+      <div className="p-4">
+        {/* Signal Header */}
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-3">
             <motion.div
+              className={`p-3 rounded-xl ${tone.bg}`}
+              initial={{ scale: 0.8, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ delay: 0.2, type: "spring", stiffness: 200 }}
+            >
+              <span className="text-2xl">{tone.icon}</span>
+            </motion.div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className={`font-bold text-xl ${tone.text}`}>{signalAction}</span>
+                {grokDecision && grokDecision.action !== "WAIT" && (
+                  <motion.span
+                    className="px-2 py-0.5 rounded text-[10px] font-bold bg-neon-purple/20 border border-neon-purple/30 text-neon-purple"
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: 0.4 }}
+                  >
+                    GROK: {grokDecision.action}
+                  </motion.span>
+                )}
+              </div>
+              <p className="text-text-secondary text-sm">
+                {signal.symbol || "NIFTY"} • Confidence: {confidenceLabel}
+              </p>
+            </div>
+          </div>
+
+          {/* Confidence Bar */}
+          <div className="w-32 h-2 bg-glass-border rounded-full overflow-hidden">
+            <motion.div
+              className={`h-full rounded-full ${tone.text.replace("text-", "bg-")}`}
               initial={{ width: 0 }}
-              animate={{ width: `${confidencePct}%` }}
-              transition={{ type: "spring", stiffness: 100, damping: 15, delay: 0.6 }}
-              className="h-full bg-gradient-to-r from-neon-cyan to-neon-green rounded-full shadow-glow-cyan"
+              animate={{ width: `${Math.min(confidencePct, 100)}%` }}
+              transition={{ delay: 0.3, duration: 0.8, type: "spring" }}
             />
           </div>
         </div>
 
-        {/* Price Levels */}
-        <div className="grid grid-cols-3 gap-3 mb-5">
+        {/* Key Metrics Grid */}
+        <div className="grid grid-cols-2 gap-3 mb-4">
           <div className="p-3 rounded-xl bg-card-bg border border-glow-border">
-            <p className="text-[11px] text-text-muted uppercase tracking-wider">Entry</p>
-            <p className="font-mono font-semibold text-white text-lg">₹{signal.price.toFixed(2)}</p>
+            <p className="text-[11px] text-text-muted uppercase tracking-wider">Spot Price</p>
+            <p className="font-mono font-semibold text-white text-lg">₹{signalPrice.toFixed(2)}</p>
           </div>
           <div className="p-3 rounded-xl bg-card-bg border border-glow-border">
-            <p className="text-[11px] text-text-muted uppercase tracking-wider">RSI</p>
-            <p className="font-mono font-semibold text-neon-cyan text-lg">{signal.rsi.toFixed(1)}</p>
+            <p className="text-[11px] text-text-muted uppercase tracking-wider">RSI(14)</p>
+            <p className={`font-mono font-semibold text-lg ${
+              signalRsi > 70 ? "text-neon-red" : signalRsi < 30 ? "text-neon-green" : "text-neon-cyan"
+            }`}>{signalRsi.toFixed(1)}</p>
           </div>
           <div className="p-3 rounded-xl bg-card-bg border border-glow-border">
             <p className="text-[11px] text-text-muted uppercase tracking-wider">EMA Trend</p>
-            <p className={`font-mono font-semibold ${signal.ema_trend === "BULLISH" ? "text-neon-green" : signal.ema_trend === "BEARISH" ? "text-neon-red" : "text-neon-orange"} text-lg`}>{signal.ema_trend}</p>
+            <p className={`font-mono font-semibold ${
+              signalEmaTrend === "BULLISH" ? "text-neon-green" : signalEmaTrend === "BEARISH" ? "text-neon-red" : "text-neon-orange"
+            } text-lg`}>{signalEmaTrend}</p>
+          </div>
+          <div className="p-3 rounded-xl bg-card-bg border border-glow-border">
+            <p className="text-[11px] text-text-muted uppercase tracking-wider">Risk/Reward</p>
+            <p className="font-mono font-semibold text-neon-orange text-lg">
+              {riskRewardRatio ? riskRewardRatio.toFixed(1) : "—"}
+            </p>
           </div>
         </div>
 
-        {/* Details */}
-        <div className="p-3 rounded-xl bg-neon-purple/5 border border-neon-purple/20 mb-5">
-          <p className="text-sm text-text-secondary">
-            {signal.timestamp ? `Last updated: ${new Date(signal.timestamp).toLocaleTimeString()}` : "Real-time signal from Grok AI"}
-          </p>
+        {/* Regime & Agreement */}
+        <div className="grid grid-cols-2 gap-3 mb-4">
+          <div className="p-3 rounded-xl bg-neon-purple/5 border border-neon-purple/20">
+            <p className="text-[11px] text-text-muted uppercase tracking-wider">Market Regime</p>
+            <p className="font-medium text-white capitalize">{signalRegimeLabel}</p>
+            <p className="text-[11px] text-text-secondary">Confidence: {Math.round(signalRegimeConfidence * 100)}%</p>
+          </div>
+          <div className="p-3 rounded-xl bg-neon-cyan/5 border border-neon-cyan/20">
+            <p className="text-[11px] text-text-muted uppercase tracking-wider">MTF Agreement</p>
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-neon-green">📈 {bullishAgreement}%</span>
+              <span className="text-neon-red">📉 {bearishAgreement}%</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Supporting / Conflicting Indicators */}
+        {(supportingIndicators.length > 0 || conflictingIndicators.length > 0) && (
+          <div className="mb-4 p-3 rounded-xl bg-card-bg border border-glow-border">
+            <p className="text-[11px] text-text-muted uppercase tracking-wider mb-2">Indicator Consensus</p>
+            <div className="flex flex-wrap gap-1.5">
+              {supportingIndicators.map((ind: string, i: number) => (
+                <motion.span
+                  key={ind}
+                  initial={{ opacity: 0, scale: 0.8 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ delay: 0.5 + i * 0.05 }}
+                  className="px-2 py-0.5 rounded text-[10px] font-medium bg-neon-green/10 border border-neon-green/30 text-neon-green"
+                >
+                  ✓ {ind}
+                </motion.span>
+              ))}
+              {conflictingIndicators.map((ind: string, i: number) => (
+                <motion.span
+                  key={ind}
+                  initial={{ opacity: 0, scale: 0.8 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ delay: 0.5 + i * 0.05 }}
+                  className="px-2 py-0.5 rounded text-[10px] font-medium bg-neon-red/10 border border-neon-red/30 text-neon-red"
+                >
+                  ✗ {ind}
+                </motion.span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Reasoning */}
+        {signalReason && (
+          <div className="mb-4 p-3 rounded-xl bg-neon-orange/5 border border-neon-orange/20">
+            <p className="text-[11px] text-text-muted uppercase tracking-wider mb-1">AI Reasoning</p>
+            <p className="text-sm text-text-secondary line-clamp-3">{signalReason}</p>
+          </div>
+        )}
+
+        {/* Grok Decision Details */}
+        {grokDecision && grokDecision.action !== "WAIT" && (
+          <motion.div
+            className="mb-4 p-4 rounded-xl bg-gradient-to-br from-neon-purple/10 to-neon-cyan/10 border border-neon-purple/30"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.6 }}
+          >
+            <div className="flex items-center gap-2 mb-3">
+              <Brain className="w-5 h-5 text-neon-purple" strokeWidth={2} />
+              <h4 className="font-semibold text-white">Grok AI Decision</h4>
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-neon-purple/20 text-neon-purple">
+                {grokDecision.action}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-3 text-sm">
+              <div>
+                <p className="text-text-muted text-[10px] uppercase">Strike</p>
+                <p className="font-mono font-semibold text-white">₹{grokDecision.strike?.toLocaleString() || "—"}</p>
+              </div>
+              <div>
+                <p className="text-text-muted text-[10px] uppercase">Entry</p>
+                <p className="font-mono font-semibold text-white">₹{grokDecision.entry?.toFixed(2) || "—"}</p>
+              </div>
+              <div>
+                <p className="text-text-muted text-[10px] uppercase">Target</p>
+                <p className="font-mono font-semibold text-neon-green">₹{grokDecision.target?.toFixed(2) || "—"}</p>
+              </div>
+              <div>
+                <p className="text-text-muted text-[10px] uppercase">Stop Loss</p>
+                <p className="font-mono font-semibold text-neon-red">₹{grokDecision.sl?.toFixed(2) || "—"}</p>
+              </div>
+              <div>
+                <p className="text-text-muted text-[10px] uppercase">Pred. Spot</p>
+                <p className="font-mono font-semibold text-neon-cyan">₹{grokDecision.predicted_spot?.toFixed(2) || "—"}</p>
+              </div>
+              <div>
+                <p className="text-text-muted text-[10px] uppercase">Horizon</p>
+                <p className="font-mono font-semibold text-white">{grokDecision.time_horizon_minutes || "—"} min</p>
+              </div>
+            </div>
+            <p className="text-sm text-text-secondary mt-2">{grokDecision.reasoning}</p>
+          </motion.div>
+        )}
+
+        {/* Last Scan Info */}
+        <div className="flex items-center justify-between text-xs text-text-muted pt-3 border-t border-glass-border">
+          <span>Last AI Scan: {lastScan}</span>
+          <span>Scan Time: {scanDuration ? `${scanDuration}ms` : "—"}</span>
         </div>
 
         {/* Refresh Button */}
@@ -304,14 +433,11 @@ export function AISignalCard() {
           onClick={() => mutate()}
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.98 }}
-          className="w-full py-3 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan text-true-black font-bold text-lg shadow-glow-purple transition-all duration-300 flex items-center justify-center gap-2"
+          className="w-full py-3 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan text-true-black font-bold text-lg shadow-glow-purple transition-all duration-300 flex items-center justify-center gap-2 mt-4"
         >
-          <Check className="w-5 h-5" strokeWidth={2.5} />
-          Refresh Signal
+          <RefreshCw className="w-5 h-5" strokeWidth={2.5} />
+          Refresh Signals
         </motion.button>
-        </div>
-        </>
-      )}
       </div>
     </motion.div>
   );

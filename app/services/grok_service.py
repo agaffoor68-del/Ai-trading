@@ -420,6 +420,134 @@ class GrokService:
             "errors_by_code": self.metrics.errors_by_code,
         }
 
+    async def analyze_market(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Analyze market data and return trading decision.
+        
+        Args:
+            payload: Compressed market data from build_grok_payload()
+            
+        Returns:
+            Dict with action, strike, entry, sl, target, predicted_spot, reasoning
+        """
+        if not self.api_key:
+            return {
+                "action": "WAIT",
+                "error": "Grok API key not configured",
+                "strike": None,
+                "entry": None,
+                "sl": None,
+                "target": None,
+                "predicted_spot": None,
+                "reasoning": "Grok API not configured",
+            }
+        
+        # Build system prompt for market analysis
+        system_prompt = """You are an expert options trader for Indian markets (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY).
+Analyze the provided market data and return a precise trading decision.
+
+DATA PROVIDED:
+- Hybrid data: Yahoo Finance 15m historical (60 days) + Fyers live spot
+- 20+ vectorized indicators per symbol (RSI, MACD, EMAs, Supertrend, ATR, Bollinger, ADX, etc.)
+- Local strategy engine signals (LONG_SETUP, SHORT_SETUP, WAIT, NO_TRADE)
+- News sentiment
+
+RULES:
+1. ONLY trade when historical trend aligns with live momentum
+2. Use ATR for position sizing: SL = 1.5 ATR, Target = 3 ATR (2:1 R:R minimum)
+3. Select ATM or nearest OTM strike based on predicted move
+4. Consider news sentiment as confirmation, not primary signal
+5. Output MUST be valid JSON matching the schema exactly
+
+OUTPUT SCHEMA:
+{
+  "action": "LONG" | "SHORT" | "WAIT",
+  "symbol": "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "MIDCPNIFTY",
+  "strike": number,
+  "entry": number,
+  "sl": number,
+  "target": number,
+  "predicted_spot": number,
+  "confidence": 0-1,
+  "reasoning": "concise explanation",
+  "time_horizon_minutes": number
+}"""
+        
+        # Build user message with payload
+        import json
+        user_content = f"""Market scan at {payload.get('scan_time', 'unknown')}
+
+SYMBOLS DATA:
+{json.dumps(payload.get('symbols', {}), indent=2)}
+
+NEWS (top 5):
+{json.dumps(payload.get('news_summary', [])[:5], indent=2)}
+
+Return ONLY the JSON decision for the BEST opportunity, or WAIT if none."""
+        
+        # Define response schema for structured output
+        response_schema = {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["LONG", "SHORT", "WAIT"]},
+                "symbol": {"type": "string", "enum": ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"]},
+                "strike": {"type": "number"},
+                "entry": {"type": "number"},
+                "sl": {"type": "number"},
+                "target": {"type": "number"},
+                "predicted_spot": {"type": "number"},
+                "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                "reasoning": {"type": "string"},
+                "time_horizon_minutes": {"type": "number"},
+            },
+            "required": ["action", "symbol", "strike", "entry", "sl", "target", "predicted_spot", "confidence", "reasoning", "time_horizon_minutes"],
+        }
+        
+        result = await self.structured_completion(
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+            response_schema=response_schema,
+            temperature=0.1,
+            max_tokens=2048,
+        )
+        
+        if not result.success:
+            logger.error(f"Grok analyze_market failed: {result.error}")
+            return {
+                "action": "WAIT",
+                "error": result.error,
+                "strike": None,
+                "entry": None,
+                "sl": None,
+                "target": None,
+                "predicted_spot": None,
+                "reasoning": f"Grok error: {result.error}",
+            }
+        
+        # Parse the structured response
+        try:
+            message = result.response.choices[0].message
+            if message.tool_calls:
+                for tool_call in message.tool_calls:
+                    if tool_call.get("function", {}).get("name") == "structured_response":
+                        args = json.loads(tool_call["function"]["arguments"])
+                        return args
+        except Exception as e:
+            logger.error(f"Failed to parse Grok structured response: {e}")
+        
+        return {
+            "action": "WAIT",
+            "error": "Failed to parse Grok response",
+            "strike": None,
+            "entry": None,
+            "sl": None,
+            "target": None,
+            "predicted_spot": None,
+            "reasoning": "Parse error",
+        }
+
     async def health_check(self) -> Dict[str, Any]:
         """Check Grok API connectivity."""
         if not self.api_key:

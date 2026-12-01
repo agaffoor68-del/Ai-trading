@@ -10,6 +10,7 @@ Jobs:
 * ``monitor_loop``         – check open positions against stop/target/limits.
 * ``strategy_learning_loop`` – validate the newest candidate version.
 * ``reconcile_loop``       – local vs broker position reconciliation.
+* ``ai_scanner_loop``      – 5-minute hybrid data scan + Grok AI decision.
 
 Nothing here trades: the loops observe, learn and alert.
 """
@@ -20,6 +21,9 @@ import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 
+import time
+from datetime import timedelta
+
 from app.core import market_time as mt
 from app.core.config import settings
 from app.core.datetime_utils import now_ist
@@ -28,6 +32,8 @@ from app.services.brain.execution_service import get_execution_service
 from app.services.brain.learning_engine import get_learning_engine
 from app.services.brain.news_service import get_news_service
 from app.services.brain.risk_engine import get_risk_engine
+from app.services.data_service import scan_all_symbols, build_grok_payload
+from app.services.grok_service import get_grok_service
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +41,7 @@ NEWS_INTERVAL_SECONDS = 15 * 60
 MONITOR_INTERVAL_SECONDS = 60
 RECONCILE_INTERVAL_SECONDS = 15 * 60
 LEARNING_INTERVAL_SECONDS = 60 * 60
+AI_SCANNER_INTERVAL_SECONDS = 5 * 60  # 5 minutes
 
 _tasks: List[asyncio.Task] = []
 _started = False
@@ -133,6 +140,89 @@ async def strategy_learning_loop() -> None:
         await asyncio.sleep(LEARNING_INTERVAL_SECONDS)
 
 
+async def ai_scanner_loop() -> None:
+    """
+    5-minute AI Scanner: Hybrid data scan + Grok AI decision.
+    
+    Runs every 5 minutes during market hours.
+    1. Fetch hybrid data (Yahoo historical + Fyers live) for all symbols
+    2. Calculate vectorized indicators
+    3. Run local strategy engine
+    4. Build compressed payload for Grok
+    5. Call Grok AI for final decision
+    6. Store decision + broadcast to frontend
+    """
+    grok_service = get_grok_service()
+    
+    while True:
+        try:
+            # Check if market is open
+            from app.core.market_calendar import MarketCalendar
+            from app.core.datetime_utils import now_ist
+            
+            market_cal = MarketCalendar()
+            now = now_ist()
+            
+            if not market_cal.is_market_open(now):
+                # Market closed - sleep until next check
+                logger.debug("Market closed, AI scanner sleeping")
+                await asyncio.sleep(AI_SCANNER_INTERVAL_SECONDS)
+                continue
+            
+            scan_start = time.perf_counter()
+            logger.info(">>> AI Scanner: Starting 5-minute scan <<<")
+            
+            # 1. Scan all symbols with hybrid data + local strategy
+            signals = await scan_all_symbols()
+            
+            # 2. Fetch latest news for context
+            news_service = get_news_service()
+            news_report = await news_service.ingest()
+            news_items = news_report.get("items", [])[:10]  # Top 10 news
+            
+            # 3. Build Grok payload
+            grok_payload = build_grok_payload(signals, news_items)
+            
+            # 4. Call Grok AI for final decision
+            grok_result = await grok_service.analyze_market(grok_payload)
+            
+            # 5. Store/broadcast results
+            scan_duration = (time.perf_counter() - scan_start) * 1000
+            logger.info(
+                "AI Scanner completed in %.1fms: %s signals, Grok decision: %s",
+                scan_duration, len(signals), grok_result.get("action", "UNKNOWN")
+            )
+            
+            # Store last scan timestamp for frontend
+            from app.services.redis_ws import redis_tick_store
+            if redis_tick_store.is_connected():
+                try:
+                    import json
+                    scan_info = {
+                        "last_scan": now_ist().isoformat(),
+                        "next_scan": (now_ist() + timedelta(seconds=AI_SCANNER_INTERVAL_SECONDS)).isoformat(),
+                        "signals": {k: v.to_dict() for k, v in signals.items()},
+                        "grok_decision": grok_result,
+                        "scan_duration_ms": round(scan_duration, 1),
+                    }
+                    await redis_tick_store._client.setex(
+                        "ai_scanner:last_scan", 3600, json.dumps(scan_info, default=str)
+                    )
+                except Exception as e:
+                    logger.debug("Failed to store scan info in Redis: %s", e)
+            
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("AI Scanner loop iteration failed")
+        
+        # Sleep for 5 minutes (or until next 5-minute boundary)
+        await asyncio.sleep(AI_SCANNER_INTERVAL_SECONDS)
+
+
+
+
+
 def start_background_jobs() -> List[str]:
     """Start enabled loops once.  Returns the started job names."""
     global _started
@@ -147,6 +237,7 @@ def start_background_jobs() -> List[str]:
             strategy_learning_loop,
             _enabled("BRAIN_STRATEGY_LEARNING_ENABLED", False),
         ),
+        "ai_scanner": (ai_scanner_loop, _enabled("BRAIN_AI_SCANNER_ENABLED", True)),
     }
     for name, (coro, enabled) in candidates.items():
         if not enabled:
@@ -192,4 +283,6 @@ __all__ = [
     "start_background_jobs",
     "stop_background_jobs",
     "strategy_learning_loop",
+    "ai_scanner_loop",
+    "AI_SCANNER_INTERVAL_SECONDS",
 ]
