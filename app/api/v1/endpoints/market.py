@@ -22,6 +22,7 @@ from app.services.fyers_history_service import (
     FyersRateLimit,
     fyers_history_service,
 )
+from app.services.indicators.series import ema as ema_indicator
 from app.utils.symbols import normalize_symbols
 
 logger = logging.getLogger(__name__)
@@ -1016,6 +1017,7 @@ class AISignalResponse(BaseModel):
     risk_reward_ratio: Optional[float] = None
     bullish_agreement: Optional[float] = None
     bearish_agreement: Optional[float] = None
+    neutral_agreement: Optional[float] = None
     data_freshness: Optional[Dict[str, Any]] = None
     indicators_evaluated: int = 0
     indicators_with_data: int = 0
@@ -1266,8 +1268,33 @@ async def get_ai_signals(
                 classified_indicators.append(classification)
 
             # ---- 6. Compute multi-timeframe agreement ----
-            agreement_ratio = _agreement_ratio(mt_snapshot, "bullish")
-            bearish_agreement = _agreement_ratio(mt_snapshot, "bearish")
+            # All three buckets share one denominator (the usable timeframes),
+            # so bullish + bearish + neutral always totals 100%. The old form
+            # reported only bull/bear shares, which summed to 42.9% and looked
+            # like the MTF maths was broken.
+            mtf_bullish = _agreement_ratio(mt_snapshot, "bullish")
+            mtf_bearish = _agreement_ratio(mt_snapshot, "bearish")
+            mtf_neutral = _agreement_ratio(mt_snapshot, "neutral")
+            agreement_ratio = mtf_bullish
+            bearish_agreement = mtf_bearish
+            usable_count = len(
+                [tf for tf in mt_snapshot.sync.usable_timeframes if mt_snapshot.closes(tf)]
+            )
+            if usable_count:
+                # Round to whole timeframes so the three percentages add up to
+                # exactly 100.0 after rounding, not 99.9 or 100.1.
+                buckets = [
+                    (mtf_bullish or 0.0),
+                    (mtf_bearish or 0.0),
+                    (mtf_neutral or 0.0),
+                ]
+                counts = [round(b * usable_count) for b in buckets]
+                # Any "unknown" bias (too few closes) lands in neutral.
+                counts[2] += usable_count - sum(counts)
+                pct = [round(c / usable_count * 100, 1) for c in counts]
+                mtf_pct = {"bullish": pct[0], "bearish": pct[1], "neutral": pct[2]}
+            else:
+                mtf_pct = {"bullish": 0.0, "bearish": 0.0, "neutral": 0.0}
 
             # Attach the condensed 150+ indicator consensus so the AI decision
             # engine (and the UI) can explain *why* instead of just two values.
@@ -1317,14 +1344,51 @@ async def get_ai_signals(
                 if rsi_signal is not None and rsi_signal.value is not None
                 else None
             )
-            trend_signal = next(
-                (
-                    s for s in classified_indicators
-                    if s.id in ("ema", "sma", "supertrend") and s.value is not None
-                ),
-                None,
-            )
-            ema_trend = trend_signal.direction if trend_signal is not None else NEUTRAL
+            
+            # Calculate EMA 50 on the 15m timeframe for trend determination.
+            # The live price decides the label: a 15m close below EMA 50 is
+            # bearish no matter what the merged daily history says, so a heavy
+            # intraday drop can never keep reading "bullish".
+            ema_trend = NEUTRAL
+            live_price = quote.get("ltp")
+            try:
+                live_price = float(live_price) if live_price is not None else None
+            except (TypeError, ValueError):
+                live_price = None
+            reference_price = live_price if live_price else last_close
+
+            def _fallback_trend() -> str:
+                trend_signal = next(
+                    (
+                        s for s in classified_indicators
+                        if s.id in ("ema", "sma", "supertrend") and s.value is not None
+                    ),
+                    None,
+                )
+                return trend_signal.direction if trend_signal is not None else NEUTRAL
+
+            try:
+                closes_15m = mt_snapshot.closes("15m")
+                if len(closes_15m) >= 50:
+                    ema_50_series = ema_indicator(closes_15m, 50)
+                    ema_50 = next(
+                        (v for v in reversed(ema_50_series) if v is not None),
+                        None,
+                    )
+                    if ema_50 is not None and reference_price is not None:
+                        if reference_price < ema_50:
+                            ema_trend = BEARISH
+                        elif reference_price > ema_50:
+                            ema_trend = BULLISH
+                        else:
+                            ema_trend = NEUTRAL
+                    else:
+                        ema_trend = _fallback_trend()
+                else:
+                    ema_trend = _fallback_trend()
+            except Exception as exc:
+                logger.debug("15m EMA50 trend failed for %s: %s", symbol, exc)
+                ema_trend = _fallback_trend()
 
             # Avoid artificial confidence inflation from correlated indicators
             # Normalize by removing highly correlated indicator groups
@@ -1384,9 +1448,10 @@ async def get_ai_signals(
                     conflicting_indicators=conflicting,
                     reason=reason,
                     risk_reward_ratio=risk_reward_val,
-                    # Multi-timeframe agreement
-                    bullish_agreement=round((agreement_ratio or 0) * 100, 1),
-                    bearish_agreement=round((bearish_agreement or 0) * 100, 1),
+                    # Multi-timeframe agreement (three buckets, sums to 100%)
+                    bullish_agreement=mtf_pct["bullish"],
+                    bearish_agreement=mtf_pct["bearish"],
+                    neutral_agreement=mtf_pct["neutral"],
                     # Data freshness
                     data_freshness=quality_reports,
                     indicators_evaluated=len(classified_indicators),
@@ -1411,8 +1476,13 @@ async def get_ai_scanner_status():
     """
     Get AI Scanner status including last scan time, next scan countdown,
     and latest Grok decision.
+
+    ``last_scan`` is ``null`` until the scanner has completed a scan. The
+    frontend must render an awaiting state in that case instead of inventing
+    default confidence/regime values.
     """
     from app.services.redis_ws import redis_tick_store
+    from app.services.brain import jobs as brain_jobs
     import json
     
     # Try to get from Redis cache
@@ -1424,6 +1494,11 @@ async def get_ai_scanner_status():
                 scan_info = json.loads(cached)
         except Exception as e:
             logger.debug(f"Failed to read scanner status from Redis: {e}")
+
+    # Fall back to the in-process cache. Without this the UI showed
+    # "Last AI Scan: --" whenever Redis was down even though scans were running.
+    if not scan_info:
+        scan_info = brain_jobs.get_last_scan_info()
     
     # Calculate next scan time (5-minute intervals)
     from app.core.datetime_utils import now_ist
@@ -1446,6 +1521,8 @@ async def get_ai_scanner_status():
         "grok_decision": scan_info.get("grok_decision") if scan_info else None,
         "scan_duration_ms": scan_info.get("scan_duration_ms") if scan_info else None,
         "is_scanning": time_to_next > 290,  # True if more than 4:50 until next scan
+        "has_scan": scan_info is not None,
+        "last_error": brain_jobs.get_last_scan_error(),
         "data_sources": {
             "historical": "Yahoo Finance",
             "live": "Fyers WebSocket",

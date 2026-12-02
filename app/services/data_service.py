@@ -179,28 +179,50 @@ def _sma(series: np.ndarray, period: int) -> np.ndarray:
 
 
 def _rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
-    """RSI - fully vectorized."""
+    """Wilder RSI, seeded with the simple mean like ``indicators.series.rma``.
+
+    Using the same seeding as the indicator engine is what makes the value the
+    AI card, the Technical Analysis panel and the RSI chart show identical
+    numbers for the same candles.
+    """
     delta = np.diff(close, prepend=close[0])
     gain = np.where(delta > 0, delta, 0.0)
     loss = np.where(delta < 0, -delta, 0.0)
-    
-    # Wilder's smoothing (EMA with alpha=1/period)
-    alpha = 1.0 / period
-    avg_gain = np.empty_like(gain)
-    avg_loss = np.empty_like(loss)
-    avg_gain[0] = gain[0]
-    avg_loss[0] = loss[0]
-    
-    for i in range(1, len(gain)):
-        avg_gain[i] = alpha * gain[i] + (1 - alpha) * avg_gain[i - 1]
-        avg_loss[i] = alpha * loss[i] + (1 - alpha) * avg_loss[i - 1]
-    
-    # Safe division for RSI: np.where evaluates both branches, which triggers
-    # a divide-by-zero warning when avg_loss is 0. Use np.divide with where/out
-    # so only valid divisions are computed, then map zero-loss rows to 100.0.
-    rs = np.divide(avg_gain, avg_loss, out=np.zeros_like(avg_gain), where=avg_loss != 0)
-    rs = np.where(avg_loss == 0, 100.0, rs)
+
+    size = len(gain)
+    # NaN until the first full window, mirroring the engine's rma output.
+    avg_gain = np.full(size, np.nan, dtype=np.float64)
+    avg_loss = np.full(size, np.nan, dtype=np.float64)
+
+    if size > period:
+        # Seed with the simple mean of deltas 1..period (delta[0] is always 0).
+        avg_gain[period] = float(np.mean(gain[1 : period + 1]))
+        avg_loss[period] = float(np.mean(loss[1 : period + 1]))
+        # Wilder smoothing: prev = (prev*(period-1) + current) / period
+        for i in range(period + 1, size):
+            avg_gain[i] = (avg_gain[i - 1] * (period - 1) + gain[i]) / period
+            avg_loss[i] = (avg_loss[i - 1] * (period - 1) + loss[i]) / period
+
+    # Safe division: np.where evaluates both branches, so a plain divide would
+    # emit a divide-by-zero warning and produce inf/NaN. np.divide with
+    # where/out only computes the valid entries.
+    rs = np.divide(
+        avg_gain,
+        avg_loss,
+        out=np.full(size, np.nan, dtype=np.float64),
+        where=(avg_loss != 0) & np.isfinite(avg_loss),
+    )
+
+    # Zero-loss windows: all gains -> 100, no movement at all -> neutral 50.
+    zero_loss = np.isfinite(avg_loss) & (avg_loss == 0)
+    rs = np.where(zero_loss & (avg_gain > 0), np.inf, rs)
+    rs = np.where(zero_loss & (avg_gain == 0), 1.0, rs)
+
     rsi = 100.0 - (100.0 / (1.0 + rs))
+
+    # Keep NaN for the warm-up window instead of leaking 0.0: callers treat a
+    # non-finite value as "no reading" and fall back to a neutral default.
+    rsi = np.where(np.isfinite(rsi), rsi, np.nan)
     return rsi
 
 
@@ -380,7 +402,7 @@ def calculate_indicators_fast(df: pd.DataFrame) -> Dict[str, IndicatorResult]:
     # ---- Momentum Indicators ----
     # RSI 14
     rsi_val = _rsi(close_arr, 14)
-    rsi_latest = rsi_val[-1] if not np.isnan(rsi_val[-1]) else 50
+    rsi_latest = rsi_val[-1] if np.isfinite(rsi_val[-1]) else 50
     if rsi_latest > 70:
         rsi_signal, rsi_strength = "bearish", (rsi_latest - 70) / 30
     elif rsi_latest < 30:

@@ -33,6 +33,9 @@ export function AISignalCard() {
   const signalConfidence = Number(signal?.confidence) || 0;
   const signalPrice = signal?.price || 0;
   const signalRsi = Number(signal?.rsi) || 0;
+  // A null RSI means "no reading". Rendering Number(null) || 0 is exactly what
+  // produced the 0.0 next to a chart showing 47.4.
+  const rsiValue = signal?.rsi === null || signal?.rsi === undefined ? null : Number(signal.rsi);
   const signalEmaTrend = signal?.ema_trend || "NEUTRAL";
   const signalTimestamp = signal?.timestamp ? new Date(signal.timestamp).toLocaleTimeString() : "—";
   const signalRegime = signal?.regime || "unknown";
@@ -41,8 +44,10 @@ export function AISignalCard() {
   const supportingIndicators = signal?.supporting_indicators || [];
   const conflictingIndicators = signal?.conflicting_indicators || [];
   const riskRewardRatio = signal?.risk_reward_ratio;
+  const hasTrade = signalAction === "BUY" || signalAction === "SELL" || signalAction === "LONG" || signalAction === "SHORT";
   const bullishAgreement = signal?.bullish_agreement || 0;
   const bearishAgreement = signal?.bearish_agreement || 0;
+  const neutralAgreement = signal?.neutral_agreement || 0;
   const dataFreshness = signal?.data_freshness || [];
 
   // --- NEW: Scanner status hook ---
@@ -91,13 +96,14 @@ export function AISignalCard() {
     merged: true,
   };
 
-  // Last scan info
-  const lastScan = scannerStatus?.last_scan 
+  // Last scan info - check if we have a valid scan
+  const hasValidScan = Boolean(scannerStatus?.last_scan);
+  const lastScan = hasValidScan
     ? new Date(scannerStatus.last_scan).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })
-    : "—";
+    : "Awaiting first scan...";
   
-  const grokDecision = scannerStatus?.grok_decision;
-  const scanDuration = scannerStatus?.scan_duration_ms;
+  const grokDecision = hasValidScan ? scannerStatus?.grok_decision : null;
+  const scanDuration = hasValidScan ? scannerStatus?.scan_duration_ms : null;
 
   // Explainable reasoning fields (with fallback to legacy `reasoning` for older cached data)
   const technicalReason = grokDecision?.technical_reason || "";
@@ -269,6 +275,28 @@ export function AISignalCard() {
 
       {/* Main Signal Card */}
       <div className="p-4">
+        {/* Awaiting-first-scan state: never dress defaults up as a real scan */}
+        {!hasValidScan && (
+          <div className="mb-4 p-4 rounded-xl bg-neon-purple/5 border border-neon-purple/25">
+            <div className="flex items-center gap-3">
+              <Loader2 className="w-5 h-5 text-neon-purple animate-spin" strokeWidth={2} />
+              <div>
+                <p className="font-semibold text-white">Awaiting first AI scan</p>
+                <p className="text-[11px] text-text-secondary">
+                  {scannerLoading
+                    ? "Contacting the scanner..."
+                    : "The 5-minute scanner has not published a result yet. Decision, confidence and regime stay hidden until it does."}
+                </p>
+                {scannerStatus?.last_error && (
+                  <p className="text-[11px] text-neon-red mt-1">
+                    Last attempt failed: {scannerStatus.last_error}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Signal Header */}
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-3">
@@ -295,7 +323,7 @@ export function AISignalCard() {
                 )}
               </div>
               <p className="text-text-secondary text-sm">
-                {signal.symbol || "NIFTY"} • Confidence: {confidenceLabel}
+                {signal.symbol || "NIFTY"} • Confidence: {hasValidScan ? confidenceLabel : "—"}
               </p>
             </div>
           </div>
@@ -305,7 +333,7 @@ export function AISignalCard() {
             <motion.div
               className={`h-full rounded-full ${tone.text.replace("text-", "bg-")}`}
               initial={{ width: 0 }}
-              animate={{ width: `${Math.min(confidencePct, 100)}%` }}
+              animate={{ width: hasValidScan ? `${Math.min(confidencePct, 100)}%` : "0%" }}
               transition={{ delay: 0.3, duration: 0.8, type: "spring" }}
             />
           </div>
@@ -320,8 +348,8 @@ export function AISignalCard() {
           <div className="p-3 rounded-xl bg-card-bg border border-glow-border">
             <p className="text-[11px] text-text-muted uppercase tracking-wider">RSI(14)</p>
             <p className={`font-mono font-semibold text-lg ${
-              signalRsi > 70 ? "text-neon-red" : signalRsi < 30 ? "text-neon-green" : "text-neon-cyan"
-            }`}>{signalRsi.toFixed(1)}</p>
+              rsiValue === null ? "text-text-muted" : signalRsi > 70 ? "text-neon-red" : signalRsi < 30 ? "text-neon-green" : "text-neon-cyan"
+            }`}>{rsiValue === null ? "—" : signalRsi.toFixed(1)}</p>
           </div>
           <div className="p-3 rounded-xl bg-card-bg border border-glow-border">
             <p className="text-[11px] text-text-muted uppercase tracking-wider">EMA Trend</p>
@@ -332,7 +360,7 @@ export function AISignalCard() {
           <div className="p-3 rounded-xl bg-card-bg border border-glow-border">
             <p className="text-[11px] text-text-muted uppercase tracking-wider">Risk/Reward</p>
             <p className="font-mono font-semibold text-neon-orange text-lg">
-              {riskRewardRatio ? riskRewardRatio.toFixed(1) : "—"}
+              {hasTrade && riskRewardRatio ? riskRewardRatio.toFixed(1) : "N/A"}
             </p>
           </div>
         </div>
@@ -348,8 +376,12 @@ export function AISignalCard() {
             <p className="text-[11px] text-text-muted uppercase tracking-wider">MTF Agreement</p>
             <div className="flex items-center justify-between text-sm">
               <span className="text-neon-green">📈 {bullishAgreement}%</span>
+              <span className="text-neon-orange">➖ {neutralAgreement}%</span>
               <span className="text-neon-red">📉 {bearishAgreement}%</span>
             </div>
+            <p className="text-[10px] text-text-muted mt-1">
+              Total: {bullishAgreement + neutralAgreement + bearishAgreement}%
+            </p>
           </div>
         </div>
 

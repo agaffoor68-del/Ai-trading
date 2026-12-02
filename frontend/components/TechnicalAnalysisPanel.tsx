@@ -102,23 +102,59 @@ function normalizeCandles(raw: unknown): Candle[] {
   return out.sort((x, y) => x.time - y.time);
 }
 
+/**
+ * Wilder-smoothed RSI series, matching the backend `indicators/momentum.rsi`
+ * (rma seeded with the simple mean). The chart line and the panel number must
+ * come from the same math, otherwise the line reads 47.4 while the card reads
+ * 55.2 for the same candles.
+ */
+function wilderRsiSeries(closes: number[], period: number = RSI_PERIOD): (number | null)[] {
+  const out: (number | null)[] = new Array(closes.length).fill(null);
+  if (closes.length < period + 1) return out;
+
+  const gains: number[] = new Array(closes.length).fill(0);
+  const losses: number[] = new Array(closes.length).fill(0);
+  for (let i = 1; i < closes.length; i++) {
+    const change = closes[i] - closes[i - 1];
+    if (change > 0) gains[i] = change;
+    else losses[i] = -change;
+  }
+
+  // Seed with the simple mean of the first `period` deltas (1..period).
+  let sumGain = 0;
+  let sumLoss = 0;
+  for (let i = 1; i <= period; i++) {
+    sumGain += gains[i];
+    sumLoss += losses[i];
+  }
+  let avgGain = sumGain / period;
+  let avgLoss = sumLoss / period;
+
+  const toRsi = (g: number, l: number): number => {
+    if (l === 0) return g === 0 ? 50 : 100;
+    return 100 - 100 / (1 + g / l);
+  };
+
+  out[period] = toRsi(avgGain, avgLoss);
+
+  for (let i = period + 1; i < closes.length; i++) {
+    avgGain = (avgGain * (period - 1) + gains[i]) / period;
+    avgLoss = (avgLoss * (period - 1) + losses[i]) / period;
+    out[i] = toRsi(avgGain, avgLoss);
+  }
+
+  return out;
+}
+
 function calculateRSI(candles: Candle[], period = RSI_PERIOD): number | null {
   if (candles.length < period + 1) return null;
 
-  const closes = candles.map((c) => c.close);
-  let gains = 0;
-  let losses = 0;
-
-  for (let i = closes.length - period; i < closes.length; i++) {
-    const change = closes[i] - closes[i - 1];
-    if (change > 0) gains += change;
-    else losses -= change;
+  const series = wilderRsiSeries(candles.map((c) => c.close), period);
+  for (let i = series.length - 1; i >= 0; i--) {
+    const value = series[i];
+    if (value !== null && Number.isFinite(value)) return value;
   }
-
-  const avgLoss = losses / period;
-  if (avgLoss === 0) return 100;
-
-  return 100 - 100 / (1 + gains / period / avgLoss);
+  return null;
 }
 
 function calculateEMA(candles: Candle[], period: number): number | null {
@@ -237,20 +273,12 @@ function buildRsiSeries(candles: Candle[]): RsiPoint[] {
   if (candles.length < RSI_PERIOD + 1) return [];
 
   const closes = candles.map((c) => c.close);
+  const values = wilderRsiSeries(closes, RSI_PERIOD);
   const points: RsiPoint[] = [];
 
   for (let i = RSI_PERIOD; i < closes.length; i++) {
-    let gains = 0;
-    let losses = 0;
-
-    for (let j = i - RSI_PERIOD + 1; j <= i; j++) {
-      const change = closes[j] - closes[j - 1];
-      if (change > 0) gains += change;
-      else losses -= change;
-    }
-
-    const avgLoss = losses / RSI_PERIOD;
-    const value = avgLoss === 0 ? 100 : 100 - 100 / (1 + gains / RSI_PERIOD / avgLoss);
+    const value = values[i];
+    if (value === null) continue;
 
     points.push({
       time: (candles[i].time + IST_OFFSET_SECONDS) as UTCTimestamp,

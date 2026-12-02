@@ -46,6 +46,23 @@ AI_SCANNER_INTERVAL_SECONDS = 5 * 60  # 5 minutes
 _tasks: List[asyncio.Task] = []
 _started = False
 
+# Last completed AI-scanner payload, kept in-process so the frontend can always
+# read the newest scan even when Redis is not connected.  Redis stays the shared
+# cache; this is the fallback that stops the UI from showing "Last AI Scan: --"
+# while the scanner is in fact running.
+_last_scan_info: Optional[Dict[str, Any]] = None
+_last_scan_error: Optional[str] = None
+
+
+def get_last_scan_info() -> Optional[Dict[str, Any]]:
+    """Newest scanner payload from this process (None before the first scan)."""
+    return _last_scan_info
+
+
+def get_last_scan_error() -> Optional[str]:
+    """Reason the most recent scanner iteration failed, if it did."""
+    return _last_scan_error
+
 
 def _enabled(flag: str, default: bool = True) -> bool:
     return bool(getattr(settings, flag, default))
@@ -151,7 +168,12 @@ async def ai_scanner_loop() -> None:
     4. Build compressed payload for Grok
     5. Call Grok AI for final decision
     6. Store decision + broadcast to frontend
+
+    The result is always kept in-process (``_last_scan_info``) and additionally
+    mirrored to Redis when available, so a missing Redis never leaves the UI
+    stuck on "Awaiting first scan".
     """
+    global _last_scan_info, _last_scan_error
     grok_service = get_grok_service()
     
     while True:
@@ -193,30 +215,40 @@ async def ai_scanner_loop() -> None:
                 scan_duration, len(signals), grok_result.get("action", "UNKNOWN")
             )
             
-            # Store last scan timestamp for frontend
+            scan_info = {
+                "last_scan": now_ist().isoformat(),
+                "next_scan": (now_ist() + timedelta(seconds=AI_SCANNER_INTERVAL_SECONDS)).isoformat(),
+                "signals": {k: v.to_dict() for k, v in signals.items()},
+                "grok_decision": grok_result,
+                "scan_duration_ms": round(scan_duration, 1),
+            }
+
+            # Publish to the process cache first so /ai/scanner/status has data
+            # even when Redis is unavailable.
+            _last_scan_info = scan_info
+            _last_scan_error = None
+
             from app.services.redis_ws import redis_tick_store
             if redis_tick_store.is_connected():
                 try:
                     import json
-                    scan_info = {
-                        "last_scan": now_ist().isoformat(),
-                        "next_scan": (now_ist() + timedelta(seconds=AI_SCANNER_INTERVAL_SECONDS)).isoformat(),
-                        "signals": {k: v.to_dict() for k, v in signals.items()},
-                        "grok_decision": grok_result,
-                        "scan_duration_ms": round(scan_duration, 1),
-                    }
                     await redis_tick_store._client.setex(
                         "ai_scanner:last_scan", 3600, json.dumps(scan_info, default=str)
                     )
                 except Exception as e:
                     logger.debug("Failed to store scan info in Redis: %s", e)
+            else:
+                logger.debug("Redis not connected; scanner payload served from process cache only")
             
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
+            # Keep the reason so the status endpoint can explain an empty scan
+            # instead of silently serving defaults forever.
+            _last_scan_error = f"{type(exc).__name__}: {exc}"
             logger.exception("AI Scanner loop iteration failed")
         
-        # Sleep for 5 minutes (or until next 5-minute boundary)
+        # Sleep for the 5-minute scanner interval.
         await asyncio.sleep(AI_SCANNER_INTERVAL_SECONDS)
 
 
@@ -285,4 +317,6 @@ __all__ = [
     "strategy_learning_loop",
     "ai_scanner_loop",
     "AI_SCANNER_INTERVAL_SECONDS",
+    "get_last_scan_info",
+    "get_last_scan_error",
 ]
