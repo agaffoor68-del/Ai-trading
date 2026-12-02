@@ -398,12 +398,19 @@ async def start_fyers_websocket(client_id: str, access_token: str, symbols: List
 
     logger.info("Using dashboard subscription list (ignoring %d caller-provided symbols)", len(symbols or []))
 
+    async def broadcast_callback(tick: dict):
+        try:
+            await broadcast_live_tick(tick)
+        except Exception as error:
+            logger.debug("Live WS broadcast failed (non-fatal): %s", error)
+
     async def redis_tick_callback(tick: dict):
         try:
             await redis_tick_store.write_tick(tick["symbol"], tick)
         except Exception as error:
             logger.debug("Redis tick write failed (non-fatal): %s", error)
 
+    manager.on_tick(broadcast_callback)
     manager.on_tick(redis_tick_callback)
     return manager.start(client_id, access_token, dashboard_symbols)
 

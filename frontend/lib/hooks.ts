@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR, { mutate as mutateSWR } from "swr";
+import { useLiveQuotes } from "@/lib/useLiveQuotes";
 import {
   fetchWithTimeout,
   getBackendApiUrl,
@@ -212,36 +213,55 @@ function isFyersConnected(status: any): boolean {
 export function useMarketQuotes(symbols: string[]) {
   const stableSymbols = [...symbols].sort();
   const symbolsKey = stableSymbols.join(",");
-  const { data, error, isLoading, mutate } = useSWR<unknown>(
+
+  // Use WebSocket for live updates
+  const { quotes: wsQuotes, isConnected, lastUpdate, error: wsError } = useLiveQuotes({
+    symbols: stableSymbols,
+    enabled: true,
+  });
+
+  // Fallback to REST for initial load / when WS not connected
+  const { data, error: restError, isLoading, mutate } = useSWR<unknown>(
     symbolsKey ? ["/api/v1/market/live-quotes", symbolsKey] : null,
     () => createFetcher<unknown>(`/api/v1/market/live-quotes?symbols=${encodeURIComponent(symbolsKey)}`, true)(),
     {
-      // Live quotes come from the Redis tick cache filled by the Fyers
-      // WebSocket; automatic REST polling was removed to avoid hammering the
-      // backend (and Fyers rate limits). Data refreshes on focus / reconnect
-      // and via the manual refresh button instead.
-      revalidateOnFocus: true,
-      revalidateOnReconnect: true,
-      dedupingInterval: 5000,
+      // Only use REST as fallback; live data comes from WebSocket
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      dedupingInterval: 30000,
+      refreshInterval: 0,
     },
   );
+
   const { status } = useFyersStatus();
-  const quotes = normalizeQuotes(data, stableSymbols);
-  const sessionExpired = isFyersSessionExpired(error);
+  const restQuotes = normalizeQuotes(data, stableSymbols);
+  const sessionExpired = isFyersSessionExpired(restError) || isFyersSessionExpired(wsError as any);
+
+  // Merge quotes: WebSocket takes precedence for symbols it has, fallback to REST
+  const mergedQuotes = sessionExpired
+    ? {}
+    : {
+        ...restQuotes,
+        ...wsQuotes,
+      };
+
   return {
-    quotes: sessionExpired ? {} : quotes,
+    quotes: mergedQuotes,
     response: data && typeof data === "object" ? { data } : undefined,
-    total: (data as any)?.total ?? Object.keys(quotes).length,
-    isLoading,
-    isError: !!error,
-    error: (error as any)?.message,
-    errorCode: (error as any)?.code,
-    isFyersNotConnected: sessionExpired || ((error as any)?.status === 401 && isFyersNotConnected(error)),
-    isFyersConnected: isFyersConnected(status) && !sessionExpired,
-    isFyersError: isFyersError(error),
-    isFyersUnreachable: isFyersUnreachable(error),
-    isServerWakingUp: isServerWakingUp(error),
+    total: Object.keys(mergedQuotes).length,
+    isLoading: isLoading && Object.keys(wsQuotes).length === 0,
+    isError: !!restError || !!wsError,
+    error: (restError as any)?.message || (wsError as any)?.message,
+    errorCode: (restError as any)?.code || (wsError as any)?.code,
+    isFyersNotConnected: sessionExpired || ((restError as any)?.status === 401 && isFyersNotConnected(restError)),
+    isFyersConnected: isFyersConnected(status) && !sessionExpired && isConnected,
+    isFyersError: isFyersError(restError) || isFyersError(wsError as any),
+    isFyersUnreachable: isFyersUnreachable(restError) || isFyersUnreachable(wsError as any),
+    isServerWakingUp: isServerWakingUp(restError) || isServerWakingUp(wsError as any),
     mutate,
+    // WebSocket-specific state
+    isWsConnected: isConnected,
+    lastWsUpdate: lastUpdate,
   };
 }
 

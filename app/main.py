@@ -42,6 +42,11 @@ from app.api.v1.endpoints.strategies import router as strategies_router
 from app.services.symbol_master import SymbolMasterDownloader
 from app.services.redis_ws import redis_tick_store
 from app.services.fyers_websocket import start_fyers_websocket, stop_fyers_websocket, get_fyers_ws_status
+from app.api.v1.endpoints.websocket import (
+    router as websocket_router,
+    connection_manager as live_data_connection_manager,
+    broadcast_tick as broadcast_live_tick,
+)
 from app.services.fyers_token import get_fyers_token
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -103,6 +108,7 @@ app.include_router(admin_router, prefix="/api/v1/admin", tags=["admin"])
 app.include_router(backtest_router, prefix="/api/v1", tags=["backtest"])
 app.include_router(indicators_router, prefix="/api/v1/indicators", tags=["indicators"])
 app.include_router(intelligence_router, prefix="/api/v1/intelligence", tags=["intelligence"])
+app.include_router(websocket_router)
 
 # Initialise the learning engine (creates the SQLite schema if needed).
 _ = learning_engine.bootstrap_learning_db()
@@ -234,6 +240,7 @@ async def sync_symbols_and_start_websocket():
 async def fyers_ws_status():
     ws_status = get_fyers_ws_status()
     ws_status["redis_connected"] = redis_tick_store.is_connected()
+    ws_status["frontend_clients"] = live_data_connection_manager.connection_count()
     return ws_status
 
 
@@ -368,6 +375,13 @@ async def shutdown_event():
         logger.info("Redis connection manager stopped")
     except Exception as error:
         logger.error("Error stopping Redis connection manager: %s", error)
+    async with live_data_connection_manager._lock:
+        for ws in list(live_data_connection_manager.active_connections):
+            try:
+                await ws.close(code=1001, reason="Server shutting down")
+            except Exception:
+                pass
+        live_data_connection_manager.active_connections.clear()
 
 
 @app.get("/info", tags=["debug"])
@@ -376,6 +390,6 @@ async def app_info():
         "app_name": "Autonomous Options Trading Platform", "version": "2.0.0", "phase": 2,
         "backend": "FastAPI + Python", "database": "PostgreSQL (No SQLite)", "data_source": "Fyers API v3 ONLY",
         "execution": "Kotak Neo (Phase 2)", "ai": "Grok API (Phase 3)", "timezone": "IST (Asia/Kolkata)",
-        "websockets": "websockets client with additional_headers + wsproto server", "ntp_synced": time_syncer.is_synced,
+        "websockets": "Fyers WS -> /ws/live-data broadcast (wsproto server)", "ntp_synced": time_syncer.is_synced,
         "auth": "JWT + passlib (bcrypt)", "admin_seeder": "agaffoor68@gmail.com",
     }
