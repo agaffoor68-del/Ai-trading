@@ -30,6 +30,9 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
 
 from app.core import market_time as mt
 from app.core.brain_models import NewsItem
@@ -48,7 +51,7 @@ MAX_HEADLINE_CHARS = 400
 # India/Global split; ``sector``/``instruments`` are inferred from keywords.
 NEWS_SOURCES: Tuple[Dict[str, Any], ...] = (
     # ------------------------------------------------------------------ India
-    {"name": "RBI", "region": "india", "url": "https://www.rbi.org.in/pressrelease/rss/pressreleases.xml",
+    {"name": "RBI", "region": "india", "url": "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=57654",
      "reliability": "primary", "sectors": ["banking", "macro"]},
     {"name": "NSE", "region": "india", "url": "https://www.nseindia.com/rss/corporate-announcements.xml",
      "reliability": "primary", "sectors": ["corporate"]},
@@ -63,7 +66,7 @@ NEWS_SOURCES: Tuple[Dict[str, Any], ...] = (
      "url": "https://www.moneycontrol.com/rss/business.xml",
      "reliability": "secondary", "sectors": ["markets"]},
     {"name": "Business Standard", "region": "india",
-     "url": "https://www.business-standard.com/rss/markets-1.xml",
+     "url": "https://www.business-standard.com/rss/latest.xml",
      "reliability": "secondary", "sectors": ["markets"]},
     {"name": "PIB", "region": "india", "url": "https://pib.gov.in/RssMainPage.aspx?lang=1",
      "reliability": "primary", "sectors": ["policy"]},
@@ -72,12 +75,12 @@ NEWS_SOURCES: Tuple[Dict[str, Any], ...] = (
      "url": "https://www.federalreserve.gov/feeds/press_all.xml",
      "reliability": "primary", "sectors": ["central_bank", "macro"]},
     {"name": "Reuters Markets", "region": "global",
-     "url": "https://www.reutersagency.com/feed/?best-topics=markets",
+     "url": "https://www.reuters.com/business/finance/rss.xml",
      "reliability": "secondary", "sectors": ["markets"]},
     {"name": "CNBC", "region": "global", "url": "https://www.cnbc.com/id/100003114/device/rss/rss.html",
      "reliability": "secondary", "sectors": ["markets"]},
     {"name": "Market Watch", "region": "global",
-     "url": "http://feeds.marketwatch.com/marketwatch/topstories/",
+     "url": "https://feeds.marketwatch.com/marketwatch/topstories/",
      "reliability": "secondary", "sectors": ["markets"]},
     {"name": "Investing.com", "region": "global",
      "url": "https://www.investing.com/rss/news_1.rss",
@@ -313,7 +316,7 @@ class NewsIntelligence:
         report = IngestReport()
         timeout = aiohttp.ClientTimeout(total=20)
         headers = {
-            "User-Agent": "AiTradingBrain/1.0 (+https://github.com/agaffoor68-del/Ai-trading)",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             "Accept": "application/rss+xml, application/xml, text/xml, */*",
         }
         async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
@@ -374,9 +377,11 @@ class NewsIntelligence:
             # Determine dialect for upsert compatibility
             dialect_name = "sqlite"
             try:
-                dialect_name = db.get_bind().engine.dialect.name
+                dialect_name = db.get_bind().dialect.name
             except Exception:
                 pass
+            is_postgres = dialect_name.startswith("postgresql")
+            is_sqlite = dialect_name.startswith("sqlite")
             try:
                 for item in items:
                     headline = item.get("headline") or ""
@@ -385,36 +390,51 @@ class NewsIntelligence:
                     if item.get("url") is None:
                         continue
                     digest = content_hash(headline, item.get("source") or "", item.get("url"))
-                    exists = db.query(NewsItem).filter(NewsItem.content_hash == digest).first()
-                    if exists is not None:
-                        duplicates += 1
-                        continue
+                    
+                    # For SQLite, check existence first since upsert syntax differs
+                    if is_sqlite:
+                        exists = db.query(NewsItem).filter(NewsItem.content_hash == digest).first()
+                        if exists is not None:
+                            duplicates += 1
+                            continue
+                    
                     meta = classify(headline, item.get("summary") or "")
-                    stmt = insert(NewsItem).values(
-                        user_id=user_id,
-                        headline=headline,
-                        source=item.get("source") or "unknown",
-                        url=item.get("url"),
-                        region=item.get("region") or "global",
-                        published_at=item.get("published_at"),
-                        instruments=meta["instruments"],
-                        sectors=meta["sectors"],
-                        sentiment=meta["sentiment"],
-                        sentiment_score=meta["sentiment_score"],
-                        impact=meta["impact"],
-                        reliability=item.get("reliability") or "secondary",
-                        confirmation="single_source",
-                        impact_duration=meta["impact_duration"],
-                        summary=(item.get("summary") or "")[:MAX_EXCERPT_CHARS] or None,
-                        raw_excerpt=item.get("raw_excerpt") or "",
-                        ingested_at=now_ist(),
-                        content_hash=digest,
-                    )
-                    if dialect_name.startswith("postgresql"):
-                        stmt = stmt.on_conflict_do_nothing(index_elements=["content_hash"])
+                    values = {
+                        "user_id": user_id,
+                        "headline": headline,
+                        "source": item.get("source") or "unknown",
+                        "url": item.get("url"),
+                        "region": item.get("region") or "global",
+                        "published_at": item.get("published_at"),
+                        "instruments": meta["instruments"],
+                        "sectors": meta["sectors"],
+                        "sentiment": meta["sentiment"],
+                        "sentiment_score": meta["sentiment_score"],
+                        "impact": meta["impact"],
+                        "reliability": item.get("reliability") or "secondary",
+                        "confirmation": "single_source",
+                        "impact_duration": meta["impact_duration"],
+                        "summary": (item.get("summary") or "")[:MAX_EXCERPT_CHARS] or None,
+                        "raw_excerpt": item.get("raw_excerpt") or "",
+                        "ingested_at": now_ist(),
+                        "content_hash": digest,
+                    }
                     try:
-                        db.execute(stmt)
+                        if is_postgres:
+                            stmt = pg_insert(NewsItem).values(**values)
+                            stmt = stmt.on_conflict_do_nothing(index_elements=["content_hash"])
+                            db.execute(stmt)
+                        elif is_sqlite:
+                            # SQLite: use INSERT OR IGNORE via prefix
+                            stmt = insert(NewsItem).values(**values).prefix_with("OR IGNORE")
+                            db.execute(stmt)
+                        else:
+                            # Fallback for other dialects: regular insert with IntegrityError catch
+                            stmt = insert(NewsItem).values(**values)
+                            db.execute(stmt)
                         stored += 1
+                    except IntegrityError:
+                        duplicates += 1
                     except Exception as exc:
                         logger.error(f"Failed to insert news item '{headline}': {exc}")
                         duplicates += 1

@@ -336,9 +336,9 @@ export function useAISignals(symbols: string[] = ["NIFTY", "BANKNIFTY", "FINNIFT
   const query = symbols.map(encodeURIComponent).join(",");
   const key = symbols.length ? `/api/v1/market/ai/signals?symbols=${query}` : null;
   const { data, error, isLoading, mutate } = useSWR<any>(key, key ? createFetcher<any>(key, true) : null, {
-    // Signals are derived from quotes; 30s keeps them fresh without tripping
-    // the Fyers rate limiter (was 1000ms).
-    refreshInterval: 30000, revalidateOnFocus: true, revalidateOnReconnect: true, dedupingInterval: 20000,
+    // Signals are derived from quotes; 5 minutes matches backend scheduler interval
+    // and avoids tripping Fyers rate limiter / wasting DeepSeek/Grok API calls.
+    refreshInterval: 300000, revalidateOnFocus: false, revalidateOnReconnect: true, dedupingInterval: 240000,
   });
   const { status } = useFyersStatus();
   const sessionExpired = isFyersSessionExpired(error);

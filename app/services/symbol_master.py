@@ -274,6 +274,16 @@ class SymbolMasterDownloader:
 
         db = SessionLocal()
         try:
+            # Clean up old broken symbol format (e.g., NIFTY26D0117600CE) across ALL exchanges
+            # before per-exchange sync to prevent duplicate keys and clutter.
+            old_format_deleted = db.query(Instrument).filter(
+                Instrument.is_active == 1,
+                Instrument.symbol.like("%D0%"),
+            ).delete(synchronize_session=False)
+            if old_format_deleted:
+                logger.info(f"Cleaned up {old_format_deleted} rows with old broken symbol format")
+                db.commit()
+
             total_instruments = 0
             any_success = False
             for exchange, filename in SYMBOL_MASTER_FILES.items():
