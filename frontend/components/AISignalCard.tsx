@@ -7,6 +7,7 @@ import { BrainAnimation } from "./BrainAnimation";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { createFetcher } from "@/lib/hooks";
+import { PipelineChecklist } from "./PipelineChecklist";
 
 export function AISignalCard() {
   const { signals, isLoading, isError, error, isFyersNotConnected, isServerWakingUp: wakingUp, mutate } = useAISignals(["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"]);
@@ -272,6 +273,9 @@ export function AISignalCard() {
           Merged: {dataSources.merged ? "✅" : "❌"}
         </span>
       </div>
+
+      {/* Strict 5-stage pipeline: News > Data > Indicators > Risk Check > Execution */}
+      <PipelineChecklist />
 
       {/* Main Signal Card */}
       <div className="p-4">

@@ -49,8 +49,13 @@ from app.services.brain.risk_engine import get_risk_engine, load_config
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-
 # --------------------------------------------------------------------- schemas
+class PipelineRequest(BaseModel):
+    symbol: str = Field("NIFTY", description="Index or stock symbol")
+    interval: str = Field("15m")
+    mode: str = Field("paper", description="paper | live (live still needs risk approval)")
+
+
 class DecideRequest(BaseModel):
     symbol: str = Field(..., description="NIFTY, BANKNIFTY, RELIANCE, NSE:SBIN-EQ ...")
     interval: str = Field("5m")
@@ -81,6 +86,65 @@ class RollbackRequest(BaseModel):
 class IngestRequest(BaseModel):
     regions: Optional[List[str]] = Field(None, description="subset of india/global")
     per_source: int = Field(15, ge=1, le=50)
+
+
+# ------------------------------------------------------------ strict pipeline
+@router.post("/pipeline/run", tags=["brain"])
+async def run_pipeline(
+    payload: PipelineRequest,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Run the strict, unskippable 5-stage pipeline.
+
+    Stages run in order: News -> Hybrid Data -> 168-to-4 Indicator Consensus ->
+    Trade Confirmation -> Execution.  Any failure or negative result stops with
+    NO_TRADE and returns the complete console-equivalent stage log.
+    """
+    from app.services.brain.pipeline_engine import get_strict_pipeline
+
+    config = load_config(db, current_user.id)
+    mode = payload.mode if payload.mode in {"paper", "live"} else "paper"
+    if mode == "live" and config.trading_mode != "live":
+        mode = "paper"
+    result = await get_strict_pipeline().run(
+        symbol=payload.symbol,
+        user_id=current_user.id,
+        interval=payload.interval,
+        mode=mode,
+    )
+    return result.as_dict()
+
+
+@router.get("/pipeline/last", tags=["brain"])
+async def last_pipeline() -> Dict[str, Any]:
+    """Latest 5-stage pipeline result for the Grok AI Radar stage checklist."""
+    from app.services.brain.pipeline_engine import get_last_pipeline_result
+
+    return {"result": get_last_pipeline_result()}
+
+
+@router.get("/pipeline/prompts", tags=["brain"])
+async def pipeline_prompts() -> Dict[str, Any]:
+    """Return the exact JSON prompt templates sent to Grok at stages 1, 3, 4."""
+    from app.services.brain import pipeline_support as ps
+
+    return {
+        "stage1_news_sentiment": {
+            "system": ps.STAGE1_SYSTEM_PROMPT,
+            "user_template": ps.STAGE1_USER_TEMPLATE,
+        },
+        "stage3_indicator_consensus": {
+            "system": ps.STAGE3_SYSTEM_PROMPT,
+            "user_template": ps.STAGE3_USER_TEMPLATE,
+        },
+        "stage4_trade_confirmation": {
+            "system": ps.STAGE4_SYSTEM_PROMPT,
+            "user_template": ps.STAGE4_USER_TEMPLATE,
+        },
+        "min_rr": ps.MIN_RR,
+        "extreme_bearish_block_long": ps.EXTREME_BEARISH,
+    }
 
 
 # ------------------------------------------------------------------- decisions
