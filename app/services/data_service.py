@@ -195,8 +195,12 @@ def _rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
         avg_gain[i] = alpha * gain[i] + (1 - alpha) * avg_gain[i - 1]
         avg_loss[i] = alpha * loss[i] + (1 - alpha) * avg_loss[i - 1]
     
-    rs = np.where(avg_loss != 0, avg_gain / avg_loss, 100.0)
-    rsi = 100 - (100 / (1 + rs))
+    # Safe division for RSI: np.where evaluates both branches, which triggers
+    # a divide-by-zero warning when avg_loss is 0. Use np.divide with where/out
+    # so only valid divisions are computed, then map zero-loss rows to 100.0.
+    rs = np.divide(avg_gain, avg_loss, out=np.zeros_like(avg_gain), where=avg_loss != 0)
+    rs = np.where(avg_loss == 0, 100.0, rs)
+    rsi = 100.0 - (100.0 / (1.0 + rs))
     return rsi
 
 

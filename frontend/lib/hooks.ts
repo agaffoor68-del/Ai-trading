@@ -217,8 +217,9 @@ export function useMarketQuotes(symbols: string[]) {
     () => createFetcher<unknown>(`/api/v1/market/live-quotes?symbols=${encodeURIComponent(symbolsKey)}`, true)(),
     {
       // Live quotes come from the Redis tick cache filled by the Fyers
-      // WebSocket; polling every 2s added load without improving freshness.
-      refreshInterval: 10000,
+      // WebSocket; automatic REST polling was removed to avoid hammering the
+      // backend (and Fyers rate limits). Data refreshes on focus / reconnect
+      // and via the manual refresh button instead.
       revalidateOnFocus: true,
       revalidateOnReconnect: true,
       dedupingInterval: 5000,
