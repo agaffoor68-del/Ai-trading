@@ -58,30 +58,38 @@ export function AISignalCard() {
     { refreshInterval: 10000, revalidateOnFocus: true, dedupingInterval: 5000 }
   );
 
-  // Countdown timer state
-  const [timeToNext, setTimeToNext] = useState<number>(0);
+  // Countdown timer state — the backend now aligns cycles to :00/:15/:30/:45
+  // and reports the exact remaining seconds, so the UI starts at 15:00.
+  const [timeToNext, setTimeToNext] = useState<number>(900);
+  // True from the moment the local countdown reaches 00:00 until the backend
+  // reports the next boundary. Stale metrics are hidden while it is true.
+  const [analyzingAtBoundary, setAnalyzingAtBoundary] = useState<boolean>(false);
+  const isAnalyzing = Boolean(analyzingAtBoundary || scannerStatus?.is_scanning);
   // Explainable AI reasoning state
   const [showReasoning, setShowReasoning] = useState<boolean>(false);
   const [showTradeBrief, setShowTradeBrief] = useState<boolean>(false);
   
   useEffect(() => {
-    if (!scannerStatus?.time_to_next_seconds) return;
-    setTimeToNext(scannerStatus.time_to_next_seconds);
-    
+    const seconds = scannerStatus?.time_to_next_seconds;
+    if (typeof seconds !== "number") return;
+    setTimeToNext(seconds);
+    if (seconds > 0) setAnalyzingAtBoundary(false);
+  }, [scannerStatus?.time_to_next_seconds]);
+
+  // Tick once per second independently of SWR so the countdown never stalls.
+  useEffect(() => {
     const interval = setInterval(() => {
-      setTimeToNext(prev => {
-        const next = prev - 1;
-        if (next <= 0) {
-          // Trigger refresh when countdown hits zero
-          mutate();
-          return 0;
-        }
-        return next;
-      });
+      setTimeToNext(prev => Math.max(0, prev - 1));
     }, 1000);
-    
     return () => clearInterval(interval);
-  }, [scannerStatus?.time_to_next_seconds, mutate]);
+  }, []);
+
+  useEffect(() => {
+    if (timeToNext === 0) {
+      setAnalyzingAtBoundary(true);
+      mutate();
+    }
+  }, [timeToNext, mutate]);
 
   // Format countdown as MM:SS
   const formatCountdown = (seconds: number) => {
@@ -235,13 +243,19 @@ export function AISignalCard() {
         {/* Countdown Timer */}
         <div className="flex items-center gap-4 flex-wrap">
           <motion.div
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-neon-cyan/10 border border-neon-cyan/30"
-            animate={{ boxShadow: ["0 0 0px neon-cyan", "0 0 10px neon-cyan", "0 0 0px neon-cyan"] }}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-full border ${
+              isAnalyzing
+                ? "bg-neon-purple/10 border-neon-purple/40"
+                : "bg-neon-cyan/10 border-neon-cyan/30"
+            }`}
+            animate={isAnalyzing ? undefined : { boxShadow: ["0 0 0px neon-cyan", "0 0 10px neon-cyan", "0 0 0px neon-cyan"] }}
             transition={{ duration: 2, repeat: Infinity }}
           >
-            <Clock className="w-4 h-4 text-neon-cyan" strokeWidth={2} />
-            <span className="font-mono font-bold text-neon-cyan text-sm">
-              Next Scan: {formatCountdown(timeToNext)}
+            {isAnalyzing
+              ? <Loader2 className="w-4 h-4 text-neon-purple animate-spin" strokeWidth={2} />
+              : <Clock className="w-4 h-4 text-neon-cyan" strokeWidth={2} />}
+            <span className={`font-mono font-bold text-sm ${isAnalyzing ? "text-neon-purple" : "text-neon-cyan"}`}>
+              {isAnalyzing ? "Analyzing..." : `Next Scan: ${formatCountdown(timeToNext)}`}
             </span>
           </motion.div>
 
@@ -277,7 +291,8 @@ export function AISignalCard() {
       {/* Strict 5-stage pipeline: News > Data > Indicators > Risk Check > Execution */}
       <PipelineChecklist />
 
-      {/* Main Signal Card */}
+      {/* Main Signal Card — hidden while a cycle runs so stale data is never shown */}
+      {!isAnalyzing && (
       <div className="p-4">
         {/* Awaiting-first-scan state: never dress defaults up as a real scan */}
         {!hasValidScan && (
@@ -289,7 +304,7 @@ export function AISignalCard() {
                 <p className="text-[11px] text-text-secondary">
                   {scannerLoading
                     ? "Contacting the scanner..."
-                    : "The 5-minute scanner has not published a result yet. Decision, confidence and regime stay hidden until it does."}
+                    : "The 15-minute scanner has not published a result yet. Decision, confidence and regime stay hidden until it does."}
                 </p>
                 {scannerStatus?.last_error && (
                   <p className="text-[11px] text-neon-red mt-1">
@@ -554,6 +569,23 @@ export function AISignalCard() {
           Refresh Signals
         </motion.button>
       </div>
+      )}
+
+      {isAnalyzing && (
+        <div className="p-8 text-center" role="status" aria-live="polite">
+          <motion.div
+            animate={{ rotate: 360 }}
+            transition={{ duration: 1.5, repeat: Infinity, ease: "linear" }}
+            className="inline-block mb-3"
+          >
+            <Brain className="w-9 h-9 text-neon-purple" strokeWidth={1.8} />
+          </motion.div>
+          <p className="font-semibold text-white">AI is analyzing News &amp; 168 Indicators...</p>
+          <p className="text-[11px] text-text-secondary mt-1">
+            15-minute cycle in progress. Stages run in order: News → Data → Indicators → Risk Check → Execution.
+          </p>
+        </div>
+      )}
 
       {/* Trade Brief Modal */}
       {showTradeBrief && grokDecision && (

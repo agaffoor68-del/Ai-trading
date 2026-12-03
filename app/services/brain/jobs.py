@@ -10,7 +10,7 @@ Jobs:
 * ``monitor_loop``         – check open positions against stop/target/limits.
 * ``strategy_learning_loop`` – validate the newest candidate version.
 * ``reconcile_loop``       – local vs broker position reconciliation.
-* ``ai_scanner_loop``      – 5-minute hybrid data scan + Grok AI decision.
+* ``ai_scanner_loop``      – 15-minute market-aligned 5-stage AI pipeline scan.
 
 Nothing here trades: the loops observe, learn and alert.
 """
@@ -32,8 +32,6 @@ from app.services.brain.execution_service import get_execution_service
 from app.services.brain.learning_engine import get_learning_engine
 from app.services.brain.news_service import get_news_service
 from app.services.brain.risk_engine import get_risk_engine
-from app.services.data_service import scan_all_symbols, build_grok_payload
-from app.services.grok_service import get_grok_service
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +39,64 @@ NEWS_INTERVAL_SECONDS = 15 * 60
 MONITOR_INTERVAL_SECONDS = 60
 RECONCILE_INTERVAL_SECONDS = 15 * 60
 LEARNING_INTERVAL_SECONDS = 60 * 60
-AI_SCANNER_INTERVAL_SECONDS = 5 * 60  # 5 minutes
+AI_SCANNER_INTERVAL_SECONDS = 15 * 60  # 15 minutes, aligned to :00/:15/:30/:45
+# NSE opens at 09:15 IST, already a 15-minute boundary. The first cycle of the
+# day therefore starts at exactly 09:15 and continues 09:30, 09:45, 10:00...
+MARKET_OPEN_MINUTE = 9 * 60 + 15
 
 _tasks: List[asyncio.Task] = []
 _started = False
+
+# --- Mutex ------------------------------------------------------------------
+# One scanner cycle at a time. A 15-minute cycle can take 1-2 minutes (Yahoo +
+# Fyers + three Grok calls); if it overruns the next boundary that cycle is
+# skipped rather than stacking concurrent API calls.
+_scan_lock: Optional[asyncio.Lock] = None
+_scan_lock_loop: Optional[asyncio.AbstractEventLoop] = None
+_scan_running_since: Optional[str] = None
+_skipped_cycles: int = 0
+_last_cycle_start: Optional[str] = None
+
+
+def get_scan_lock() -> asyncio.Lock:
+    """Per-event-loop mutex, created lazily so tests can open fresh loops."""
+    global _scan_lock, _scan_lock_loop
+    loop = asyncio.get_running_loop()
+    if _scan_lock is None or _scan_lock_loop is not loop:
+        _scan_lock = asyncio.Lock()
+        _scan_lock_loop = loop
+    return _scan_lock
+
+
+def scanner_is_locked() -> bool:
+    """True while a 15-minute cycle is in progress."""
+    return bool(_scan_lock and _scan_lock.locked())
+
+
+def scan_lock_status() -> Dict[str, Any]:
+    """Lock state for /ai/scanner/status (no awaiting, safe from sync callers)."""
+    return {
+        "locked": scanner_is_locked(),
+        "running_since": _scan_running_since,
+        "skipped_cycles": _skipped_cycles,
+        "last_cycle_start": _last_cycle_start,
+        "interval_seconds": AI_SCANNER_INTERVAL_SECONDS,
+    }
+
+
+def next_scan_at(now=None):
+    """Next 15-minute boundary at or after ``now`` (IST-aware)."""
+    now = now or now_ist()
+    boundary = now.replace(second=0, microsecond=0)
+    minute = (boundary.hour * 60 + boundary.minute) % 15
+    if minute or now.second or now.microsecond:
+        boundary += timedelta(minutes=15 - minute)
+    return boundary
+
+
+def seconds_until_next_scan(now=None) -> float:
+    now = now or now_ist()
+    return max(0.0, (next_scan_at(now) - now).total_seconds())
 
 # Last completed AI-scanner payload, kept in-process so the frontend can always
 # read the newest scan even when Redis is not connected.  Redis stays the shared
@@ -157,102 +209,162 @@ async def strategy_learning_loop() -> None:
         await asyncio.sleep(LEARNING_INTERVAL_SECONDS)
 
 
+def _pipeline_to_grok_decision(result: Any) -> Dict[str, Any]:
+    """Shape the strict-pipeline result like the Grok payload the UI reads."""
+    from app.services.brain.decision_engine import NO_TRADE
+
+    data = result.as_dict()
+    news = result.news or {}
+    regime = result.regime or {}
+    plan = result.plan or {}
+    confidence = regime.get("probability") or 0
+    try:
+        confidence = float(confidence) / 100.0
+    except (TypeError, ValueError):
+        confidence = 0.0
+    return {
+        "action": "WAIT" if result.action == NO_TRADE else result.action,
+        "decision": result.action,
+        "final_direction": result.final_direction,
+        "confidence": round(confidence, 2),
+        "news_reason": str(news.get("reason") or ""),
+        "technical_reason": str(regime.get("reason") or ""),
+        "risk_reason": (
+            f"Entry {plan.get('entry')}, SL {plan.get('stop_loss')}, "
+            f"target {plan.get('target')}, R/R {plan.get('rr')}"
+            if plan else ""
+        ),
+        "final_summary": (
+            result.no_trade_reason
+            if result.action == NO_TRADE
+            else f"{result.final_direction} pipeline trade approved"
+        ),
+        "trigger_condition": str(plan.get("rationale") or ""),
+        "pipeline_decision_id": result.decision_id,
+        "pipeline_stages": data["stages"],
+        "no_trade_reason": result.no_trade_reason,
+    }
+
+
 async def ai_scanner_loop() -> None:
     """
-    5-minute AI Scanner: Hybrid data scan + Grok AI decision.
-    
-    Runs every 5 minutes during market hours.
-    1. Fetch hybrid data (Yahoo historical + Fyers live) for all symbols
-    2. Calculate vectorized indicators
-    3. Run local strategy engine
-    4. Build compressed payload for Grok
-    5. Call Grok AI for final decision
-    6. Store decision + broadcast to frontend
+    15-minute, market-aligned AI Scanner: the full 5-stage pipeline.
 
-    The result is always kept in-process (``_last_scan_info``) and additionally
-    mirrored to Redis when available, so a missing Redis never leaves the UI
-    stuck on "Awaiting first scan".
+    The loop wakes exactly on 15-minute boundaries (:00/:15/:30/:45) during
+    market hours, so the first daily cycle is 09:15 IST and the rest are
+    09:30, 09:45, 10:00, ... A mutex skips a boundary if the previous cycle is
+    still running, preventing stacked Yahoo/Fyers/Grok calls.
+
+    The finished payload is kept in-process and mirrored to Redis, so the UI's
+    "Last AI Scan" updates only after the pipeline actually completes.
     """
     global _last_scan_info, _last_scan_error
-    grok_service = get_grok_service()
-    
+    global _scan_running_since, _skipped_cycles, _last_cycle_start
+
+    from app.core.market_calendar import MarketCalendar
+    from app.services.brain.pipeline_engine import get_strict_pipeline
+
+    market_cal = MarketCalendar()
+
     while True:
         try:
-            # Check if market is open
-            from app.core.market_calendar import MarketCalendar
-            from app.core.datetime_utils import now_ist
-            
-            market_cal = MarketCalendar()
             now = now_ist()
-            
+            delay = seconds_until_next_scan(now)
             if not market_cal.is_market_open(now):
-                # Market closed - sleep until next check
-                logger.debug("Market closed, AI scanner sleeping")
-                await asyncio.sleep(AI_SCANNER_INTERVAL_SECONDS)
+                # Poll at most once a minute so the 09:15 boundary is caught.
+                await asyncio.sleep(min(delay or 60.0, 60.0))
                 continue
-            
-            scan_start = time.perf_counter()
-            logger.info(">>> AI Scanner: Starting 5-minute scan <<<")
-            
-            # 1. Scan all symbols with hybrid data + local strategy
-            signals = await scan_all_symbols()
-            
-            # 2. Fetch latest news for context
-            news_service = get_news_service()
-            news_report = await news_service.ingest()
-            news_items = news_report.get("items", [])[:10]  # Top 10 news
-            
-            # 3. Build Grok payload
-            grok_payload = build_grok_payload(signals, news_items)
-            
-            # 4. Call Grok AI for final decision
-            grok_result = await grok_service.analyze_market(grok_payload)
-            
-            # 5. Store/broadcast results
-            scan_duration = (time.perf_counter() - scan_start) * 1000
+            if delay > 0:
+                # Sleep to the next exact 15-minute boundary.
+                await asyncio.sleep(delay)
+                continue
+
+            cycle_at = now_ist()
+            _last_cycle_start = cycle_at.isoformat()
             logger.info(
-                "AI Scanner completed in %.1fms: %s signals, Grok decision: %s",
-                scan_duration, len(signals), grok_result.get("action", "UNKNOWN")
+                ">>> Starting 15-Minute AI Scan for Cycle %s <<<",
+                cycle_at.strftime("%H:%M:%S IST"),
             )
-            
-            scan_info = {
-                "last_scan": now_ist().isoformat(),
-                "next_scan": (now_ist() + timedelta(seconds=AI_SCANNER_INTERVAL_SECONDS)).isoformat(),
-                "signals": {k: v.to_dict() for k, v in signals.items()},
-                "grok_decision": grok_result,
-                "scan_duration_ms": round(scan_duration, 1),
-            }
 
-            # Publish to the process cache first so /ai/scanner/status has data
-            # even when Redis is unavailable.
-            _last_scan_info = scan_info
-            _last_scan_error = None
+            lock = get_scan_lock()
+            if lock.locked():
+                _skipped_cycles += 1
+                logger.warning(
+                    "WARNING: Previous 15-min scan is still running. "
+                    "Skipping this cycle to prevent API rate limit."
+                )
+                # Move past this boundary; otherwise the loop would re-check
+                # the same locked boundary in a tight spin.
+                await asyncio.sleep(1)
+                continue
 
-            from app.services.redis_ws import redis_tick_store
-            if redis_tick_store.is_connected():
-                try:
-                    import json
-                    await redis_tick_store._client.setex(
-                        "ai_scanner:last_scan", 3600, json.dumps(scan_info, default=str)
+            await lock.acquire()
+            _scan_running_since = cycle_at.isoformat()
+            scan_start = time.perf_counter()
+            try:
+                result = await get_strict_pipeline().run(
+                    symbol="NIFTY", user_id=None, interval="15m", mode="paper"
+                )
+                decision = result.action
+                grok_decision = _pipeline_to_grok_decision(result)
+                scan_duration = (time.perf_counter() - scan_start) * 1000
+
+                scan_info = {
+                    "last_scan": now_ist().isoformat(),
+                    "next_scan": next_scan_at(now_ist()).isoformat(),
+                    "cycle_start": cycle_at.isoformat(),
+                    "signals": {
+                        result.symbol: {
+                            "action": decision,
+                            "confidence": grok_decision["confidence"],
+                            "trend": result.final_direction,
+                        }
+                    },
+                    "grok_decision": grok_decision,
+                    "scan_duration_ms": round(scan_duration, 1),
+                    "pipeline_decision_id": result.decision_id,
+                    "stages": grok_decision["pipeline_stages"],
+                }
+
+                # Publish to the process cache first so /ai/scanner/status has
+                # data even when Redis is unavailable.
+                _last_scan_info = scan_info
+                _last_scan_error = None
+
+                from app.services.redis_ws import redis_tick_store
+                if redis_tick_store.is_connected():
+                    try:
+                        import json
+                        await redis_tick_store._client.setex(
+                            "ai_scanner:last_scan", 3600,
+                            json.dumps(scan_info, default=str),
+                        )
+                    except Exception as e:
+                        logger.debug("Failed to store scan info in Redis: %s", e)
+                else:
+                    logger.debug(
+                        "Redis not connected; scanner payload served from process cache only"
                     )
-                except Exception as e:
-                    logger.debug("Failed to store scan info in Redis: %s", e)
-            else:
-                logger.debug("Redis not connected; scanner payload served from process cache only")
-            
+            finally:
+                lock.release()
+                _scan_running_since = None
+
+            elapsed = (time.perf_counter() - scan_start) * 1000
+            logger.info(
+                "<<< 15-Minute AI Scan Cycle %s finished in %.1fms | "
+                "final decision: %s | direction: %s >>>",
+                cycle_at.strftime("%H:%M:%S IST"), elapsed, decision,
+                result.final_direction,
+            )
+            # Ensure we are past the boundary on the next iteration.
+            await asyncio.sleep(1)
+
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            # Keep the reason so the status endpoint can explain an empty scan
-            # instead of silently serving defaults forever.
             _last_scan_error = f"{type(exc).__name__}: {exc}"
-            logger.exception("AI Scanner loop iteration failed")
-        
-        # Sleep for the 5-minute scanner interval.
-        await asyncio.sleep(AI_SCANNER_INTERVAL_SECONDS)
-
-
-
+            logger.exception("15-minute AI Scanner cycle failed")
+            await asyncio.sleep(1)
 
 
 def start_background_jobs() -> List[str]:
@@ -308,15 +420,21 @@ def job_status() -> Dict[str, Any]:
 
 
 __all__ = [
+    "AI_SCANNER_INTERVAL_SECONDS",
+    "MARKET_OPEN_MINUTE",
+    "get_last_scan_error",
+    "get_last_scan_info",
+    "get_scan_lock",
     "job_status",
     "monitor_loop",
     "news_ingest_loop",
+    "next_scan_at",
     "reconcile_loop",
+    "scan_lock_status",
+    "scanner_is_locked",
+    "seconds_until_next_scan",
     "start_background_jobs",
     "stop_background_jobs",
     "strategy_learning_loop",
     "ai_scanner_loop",
-    "AI_SCANNER_INTERVAL_SECONDS",
-    "get_last_scan_info",
-    "get_last_scan_error",
 ]

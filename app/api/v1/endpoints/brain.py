@@ -101,18 +101,42 @@ async def run_pipeline(
     Trade Confirmation -> Execution.  Any failure or negative result stops with
     NO_TRADE and returns the complete console-equivalent stage log.
     """
+    from app.services.brain import jobs as brain_jobs
     from app.services.brain.pipeline_engine import get_strict_pipeline
 
     config = load_config(db, current_user.id)
     mode = payload.mode if payload.mode in {"paper", "live"} else "paper"
     if mode == "live" and config.trading_mode != "live":
         mode = "paper"
-    result = await get_strict_pipeline().run(
-        symbol=payload.symbol,
-        user_id=current_user.id,
-        interval=payload.interval,
-        mode=mode,
-    )
+
+    # Share the mutex with the scheduled 15-minute cycle: a manual run must
+    # never stack Grok/broker calls on top of an in-flight cycle.
+    lock = brain_jobs.get_scan_lock()
+    if lock.locked():
+        logger.warning(
+            "WARNING: Previous 15-min scan is still running. "
+            "Skipping this cycle to prevent API rate limit."
+        )
+        return {
+            "decision_id": None,
+            "action": "NO_TRADE",
+            "final_direction": "NEUTRAL",
+            "has_trade": False,
+            "no_trade_reason": "pipeline_busy: previous scan still running",
+            "stopped_at": "mutex",
+            "stages": [],
+            "lock": brain_jobs.scan_lock_status(),
+        }
+    await lock.acquire()
+    try:
+        result = await get_strict_pipeline().run(
+            symbol=payload.symbol,
+            user_id=current_user.id,
+            interval=payload.interval,
+            mode=mode,
+        )
+    finally:
+        lock.release()
     return result.as_dict()
 
 

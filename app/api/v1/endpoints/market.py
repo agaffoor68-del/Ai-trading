@@ -1500,27 +1500,28 @@ async def get_ai_scanner_status():
     if not scan_info:
         scan_info = brain_jobs.get_last_scan_info()
     
-    # Calculate next scan time (5-minute intervals)
+    # Calculate next scan time (15-minute boundaries: :00/:15/:30/:45).
+    # The scanner sleeps to these exact boundaries, so the UI countdown and
+    # the backend scheduler cannot disagree.
     from app.core.datetime_utils import now_ist
     now = now_ist()
-    # Round up to next 5-minute boundary
-    minutes_past = now.minute % 5
-    seconds_past = now.second + now.microsecond / 1_000_000
-    if minutes_past == 0 and seconds_past == 0:
-        next_scan = now
-    else:
-        next_scan = now.replace(second=0, microsecond=0) + timedelta(minutes=(5 - minutes_past))
-    
-    time_to_next = (next_scan - now).total_seconds()
-    
+    next_scan = brain_jobs.next_scan_at(now)
+    time_to_next = max(0.0, (next_scan - now).total_seconds())
+    lock_status = brain_jobs.scan_lock_status()
+
     return {
         "last_scan": scan_info.get("last_scan") if scan_info else None,
         "next_scan": next_scan.isoformat(),
         "time_to_next_seconds": max(0, int(time_to_next)),
+        "scan_interval_seconds": brain_jobs.AI_SCANNER_INTERVAL_SECONDS,
+        "cycle_start": scan_info.get("cycle_start") if scan_info else None,
         "signals": scan_info.get("signals") if scan_info else {},
         "grok_decision": scan_info.get("grok_decision") if scan_info else None,
         "scan_duration_ms": scan_info.get("scan_duration_ms") if scan_info else None,
-        "is_scanning": time_to_next > 290,  # True if more than 4:50 until next scan
+        "stages": scan_info.get("stages") if scan_info else [],
+        # True while a cycle is actually running, not merely near a boundary.
+        "is_scanning": lock_status["locked"],
+        "lock": lock_status,
         "has_scan": scan_info is not None,
         "last_error": brain_jobs.get_last_scan_error(),
         "data_sources": {
