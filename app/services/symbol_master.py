@@ -10,17 +10,25 @@ Non-Negotiable Rule: Fyers API v3 is the ONLY data source.
 import asyncio
 import io
 import logging
-from datetime import datetime
+import os
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import aiohttp
 import pandas as pd
+from sqlalchemy import func
 
 from app.core.config import settings
 from app.core.database import SessionLocal, Instrument, init_db
+from app.core.datetime_utils import naive_as_ist, now_ist
 
 IST = ZoneInfo("Asia/Kolkata")
 logger = logging.getLogger(__name__)
+
+# A full sync parses/rewrites ~88k rows and takes ~3 minutes on Render.  Reuse
+# the local table for this long after a successful sync so restarts do not
+# delay readiness.  Override with SYMBOL_MASTER_MAX_AGE_HOURS if needed.
+SYMBOL_MASTER_MAX_AGE_HOURS = int(os.getenv("SYMBOL_MASTER_MAX_AGE_HOURS", "24"))
 
 # Fyers Symbol Master CSV URLs (NSE only)
 SYMBOL_MASTER_FILES = {
@@ -74,6 +82,45 @@ def _cell(value) -> str:
     except (TypeError, ValueError):
         pass
     return str(value).strip()
+
+
+def get_symbol_master_last_updated() -> datetime | None:
+    """Timestamp of the last successful symbol-master sync (IST-aware)."""
+    try:
+        db = SessionLocal()
+        try:
+            value = db.query(func.max(Instrument.updated_at)).scalar()
+        finally:
+            db.close()
+        if value is None:
+            return None
+        # DB columns are naive; rows are written with IST timestamps.
+        return naive_as_ist(value)
+    except Exception:
+        logger.exception("Could not read symbol master last-updated timestamp")
+        return None
+
+
+def is_symbol_master_fresh(max_age_hours: int = SYMBOL_MASTER_MAX_AGE_HOURS) -> bool:
+    """True when the cached symbol master was loaded within ``max_age_hours``.
+
+    One MAX() query avoids an 88k-row download/rewrite on every restart.  Any
+    lookup failure returns False so callers fall back to a full sync rather
+    than serving a master of unknown age.
+    """
+    last_updated = get_symbol_master_last_updated()
+    if last_updated is None:
+        logger.info("Symbol master cache is empty; a full sync is required")
+        return False
+    age = now_ist() - last_updated
+    fresh = age < timedelta(hours=max_age_hours)
+    logger.info(
+        "Symbol master last synced %s (age %s); %s",
+        last_updated.isoformat(),
+        age,
+        "using cached data" if fresh else "cache expired, full sync required",
+    )
+    return fresh
 
 
 class SymbolMasterDownloader:
@@ -267,6 +314,22 @@ class SymbolMasterDownloader:
             import traceback
             logger.error(traceback.format_exc())
             return []
+
+    async def load_all_if_stale(self, force: bool = False) -> int | None:
+        """Load the master only when the cached copy is missing or stale.
+
+        Returns the number of instruments loaded, or ``None`` when the cached
+        table was reused (no download, no DB rewrite, no startup delay).
+        ``force=True`` bypasses the cache for explicit re-syncs or for a table
+        detected as corrupt/old-format.
+        """
+        if not force and is_symbol_master_fresh():
+            logger.info(
+                "Skipping Fyers Symbol Master download: refreshed within the last %s hours",
+                SYMBOL_MASTER_MAX_AGE_HOURS,
+            )
+            return None
+        return await self.load_all()
 
     async def load_all(self):
         """Download and load all symbol master files into PostgreSQL."""

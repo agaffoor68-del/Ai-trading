@@ -47,14 +47,18 @@ MAX_EXCERPT_CHARS = 600
 MAX_HEADLINE_CHARS = 400
 
 # --------------------------------------------------------------------- sources
-# Each provider is a list of public RSS/Atom feeds.  ``region`` drives the
-# India/Global split; ``sector``/``instruments`` are inferred from keywords.
+# Each provider is a public RSS/Atom feed.  ``region`` drives the India/Global
+# split; ``sector``/``instruments`` are inferred from keywords.  Feeds that
+# reliably fail from datacenter IPs (HTTP 400/404) are kept here but marked
+# ``enabled: False`` with the reason, so they are never fetched.  Verified
+# Google News RSS feeds cover the lost India/global market coverage.
 NEWS_SOURCES: Tuple[Dict[str, Any], ...] = (
     # ------------------------------------------------------------------ India
     {"name": "RBI", "region": "india", "url": "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=57654",
      "reliability": "primary", "sectors": ["banking", "macro"]},
     {"name": "NSE", "region": "india", "url": "https://www.nseindia.com/rss/corporate-announcements.xml",
-     "reliability": "primary", "sectors": ["corporate"]},
+     "reliability": "primary", "sectors": ["corporate"], "enabled": False,
+     "disabled_reason": "NSE RSS returns HTTP 404 from Render; corporate news covered by Google News/ET/Moneycontrol"},
     {"name": "BSE", "region": "india", "url": "https://www.bseindia.com/rss/corporate-announcements.xml",
      "reliability": "primary", "sectors": ["corporate"]},
     {"name": "SEBI", "region": "india", "url": "https://www.sebi.gov.in/rss/sebispeeches.xml",
@@ -69,7 +73,11 @@ NEWS_SOURCES: Tuple[Dict[str, Any], ...] = (
      "url": "https://www.business-standard.com/rss/latest.xml",
      "reliability": "secondary", "sectors": ["markets"]},
     {"name": "PIB", "region": "india", "url": "https://pib.gov.in/RssMainPage.aspx?lang=1",
-     "reliability": "primary", "sectors": ["policy"]},
+     "reliability": "primary", "sectors": ["policy"], "enabled": False,
+     "disabled_reason": "PIB RSS returns HTTP 404 from Render; policy news covered by Google News"},
+    {"name": "Google News India Markets", "region": "india",
+     "url": "https://news.google.com/rss/search?q=Nifty%2050%20Sensex%20markets&hl=en-IN&gl=IN&ceid=IN:en",
+     "reliability": "secondary", "sectors": ["markets", "policy"]},
     # ----------------------------------------------------------------- Global
     {"name": "Federal Reserve", "region": "global",
      "url": "https://www.federalreserve.gov/feeds/press_all.xml",
@@ -81,7 +89,11 @@ NEWS_SOURCES: Tuple[Dict[str, Any], ...] = (
      "reliability": "secondary", "sectors": ["markets"]},
     {"name": "Market Watch", "region": "global",
      "url": "https://feeds.marketwatch.com/marketwatch/topstories/",
-     "reliability": "secondary", "sectors": ["markets"]},
+     "reliability": "secondary", "sectors": ["markets"], "enabled": False,
+     "disabled_reason": "MarketWatch feed returns HTTP 400/blocks datacenter IPs; global news covered by Reuters/CNBC/Google News"},
+    {"name": "Google News Global Markets", "region": "global",
+     "url": "https://news.google.com/rss/search?q=global%20stock%20markets%20economy&hl=en-US&gl=US&ceid=US:en",
+     "reliability": "secondary", "sectors": ["markets", "macro"]},
     {"name": "Investing.com", "region": "global",
      "url": "https://www.investing.com/rss/news_1.rss",
      "reliability": "secondary", "sectors": ["markets"]},
@@ -313,6 +325,9 @@ class NewsIntelligence:
         import aiohttp
 
         wanted = {r.lower() for r in (regions or ["india", "global"])}
+        for source in self.sources:
+            if source.get("enabled", True) is False:
+                logger.debug("News source %s disabled: %s", source["name"], source.get("disabled_reason", "unknown"))
         report = IngestReport()
         timeout = aiohttp.ClientTimeout(total=20)
         headers = {
@@ -325,7 +340,7 @@ class NewsIntelligence:
                     self._fetch(session, source, per_source), name=f"news-{source['name']}"
                 )
                 for source in self.sources
-                if source["region"].lower() in wanted
+                if source["region"].lower() in wanted and source.get("enabled", True)
             }
             for name, task in tasks.items():
                 try:
@@ -349,18 +364,25 @@ class NewsIntelligence:
     async def _fetch(
         self, session, source: Dict[str, Any], limit: int
     ) -> Optional[List[Dict[str, Any]]]:
+        """Fetch one feed; any failure is a warning and never aborts ingestion."""
+        name = source["name"]
         try:
             async with session.get(source["url"]) as response:
                 if response.status != 200:
-                    logger.info("News source %s returned HTTP %s", source["name"], response.status)
+                    logger.warning("News source %s returned HTTP %s; skipping", name, response.status)
                     return None
                 body = await response.text(errors="ignore")
+            if not body or not body.strip():
+                logger.warning("News source %s returned an empty feed; skipping", name)
+                return None
+            items = _extract_items(body, limit)
         except Exception as exc:
-            logger.info("News source %s failed: %s", source["name"], exc)
+            # Network error, timeout or malformed XML: isolate the failure so
+            # the remaining feeds and the rest of the brain keep working.
+            logger.warning("News source %s failed: %s; skipping", name, exc)
             return None
-        items = _extract_items(body, limit)
         for item in items:
-            item["source"] = source["name"]
+            item["source"] = name
             item["region"] = source["region"]
             item["reliability"] = source.get("reliability", "secondary")
         return items

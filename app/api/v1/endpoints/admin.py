@@ -198,8 +198,8 @@ async def force_symbol_master_sync(
     from app.services.symbol_master import SymbolMasterDownloader
     from app.core.database import SessionLocal, Instrument
 
-    # Clear existing instruments so the "already loaded today" guard
-    # in _should_sync_symbols() does not skip the re-parse.
+    # Clear existing instruments so the 24-hour cache guard in
+    # SymbolMasterDownloader.load_all_if_stale() cannot skip the re-parse.
     db = SessionLocal()
     try:
         deleted = db.query(Instrument).delete()

@@ -9,7 +9,6 @@ the Symbol Master, so those values are sent to the SDK unchanged.
 import asyncio
 import logging
 import threading
-import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from typing import Callable, List
@@ -279,8 +278,24 @@ class FyersWebSocketManager:
 
     def _on_error(self, message: dict):
         error_msg = str(message)
-        logger.error("Fyers WS error: %s", error_msg)
         self._last_error = error_msg
+        lowered = error_msg.lower()
+        if any(key in lowered for key in ("token", "expired", "unauthor", "forbidden", "401", "403")):
+            # Daily token expiry: surface it once through the shared auth state
+            # and stop the SDK's reconnect loop instead of spamming errors.
+            from app.services.fyers_auth_state import mark_fyers_auth_invalid
+
+            mark_fyers_auth_invalid(f"Fyers WebSocket authentication failed: {error_msg[:200]}")
+            self._connected = False
+            self._stop_event.set()
+            try:
+                if self._socket:
+                    self._socket.close_connection()
+            except Exception:
+                pass
+            logger.warning("Fyers WebSocket auth error; reconnects disabled: %s", error_msg[:200])
+            return
+        logger.error("Fyers WS error: %s", error_msg)
 
     def _on_close(self, message: dict):
         close_msg = str(message)
@@ -291,9 +306,10 @@ class FyersWebSocketManager:
     def _run_socket(self):
         """Run the blocking SDK connection loop on its own thread."""
         try:
-            if self._socket:
+            if self._socket and not self._stop_event.is_set():
                 self._socket.connect()
-                self._socket.keep_running()
+                if not self._stop_event.is_set():
+                    self._socket.keep_running()
         except Exception as error:
             logger.exception("Fyers SDK thread error: %s", error)
             self._last_error = f"SDK thread error: {error}"
@@ -306,6 +322,9 @@ class FyersWebSocketManager:
         if not is_valid:
             logger.error("Fyers token validation failed: %s", error)
             self._last_error = f"Token validation failed: {error}"
+            from app.services.fyers_auth_state import mark_fyers_auth_invalid
+
+            mark_fyers_auth_invalid(f"Fyers token validation failed: {error}")
             return False
         logger.info("Fyers token validated: length=%d, parts=3, has hsm_key=True", len(access_token))
         self._client_id = client_id
@@ -317,25 +336,34 @@ class FyersWebSocketManager:
         self._token_validated = True
         self._stop_event.clear()
         sdk_token = self._build_sdk_token(client_id, access_token)
-        self._socket = FyersDataSocket(
-            access_token=sdk_token,
-            write_to_file=False,
-            log_path=None,
-            litemode=False,
-            reconnect=True,
-            on_message=self._on_message,
-            on_error=self._on_error,
-            on_connect=self._on_connect,
-            on_close=self._on_close,
-            reconnect_retry=5,
-        )
+        try:
+            if FyersDataSocket is None:
+                raise RuntimeError("fyers_apiv3 SDK unavailable on this host")
+            self._socket = FyersDataSocket(
+                access_token=sdk_token,
+                write_to_file=False,
+                log_path=None,
+                litemode=False,
+                reconnect=True,
+                on_message=self._on_message,
+                on_error=self._on_error,
+                on_connect=self._on_connect,
+                on_close=self._on_close,
+                reconnect_retry=5,
+            )
+        except Exception as error:
+            reason = f"Fyers WebSocket initialization failed: {error}"
+            self._last_error = reason
+            from app.services.fyers_auth_state import mark_fyers_auth_invalid
+
+            mark_fyers_auth_invalid(reason)
+            logger.warning("%s", reason)
+            return False
         self._thread = threading.Thread(target=self._run_socket, name="fyers-ws", daemon=True)
         self._thread.start()
-        time.sleep(2)
-        if self._connected:
-            logger.info("Fyers WebSocket manager started successfully")
-        else:
-            logger.warning("Fyers WebSocket not connected yet, will retry in background")
+        # Connection is established on the background thread.  The async
+        # caller waits for the first status without blocking the event loop.
+        logger.info("Fyers WebSocket manager started; awaiting connection on background thread")
         return True
 
     def stop(self):
@@ -387,6 +415,19 @@ async def start_fyers_websocket(client_id: str, access_token: str, symbols: List
     ``symbols`` remains accepted for compatibility with the startup caller but
     is ignored: arbitrary caller-provided equity symbols are not subscribed.
     """
+    # A daily-expired token must never reach the SDK: it would reconnect and
+    # spam auth errors.  get_fyers_token_status() is authoritative for the
+    # 06:30 IST expiry and is also used by the status API.
+    from app.services.fyers_auth_state import mark_fyers_auth_invalid
+    from app.services.fyers_token import get_fyers_token_status
+
+    token_status = get_fyers_token_status()
+    if not token_status.get("valid", True):
+        reason = token_status.get("message") or "Fyers token expired"
+        mark_fyers_auth_invalid(reason)
+        logger.warning("Fyers WebSocket not started: %s", reason)
+        return False
+
     manager = get_fyers_ws_manager()
     dashboard_symbols = list(DASHBOARD_INDEX_SYMBOLS)
     try:
@@ -412,7 +453,12 @@ async def start_fyers_websocket(client_id: str, access_token: str, symbols: List
 
     manager.on_tick(broadcast_callback)
     manager.on_tick(redis_tick_callback)
-    return manager.start(client_id, access_token, dashboard_symbols)
+    started = manager.start(client_id, access_token, dashboard_symbols)
+    if started:
+        # Give the SDK thread a moment to report its first connection without
+        # blocking the event loop (time.sleep(2) used to live inside start()).
+        await asyncio.sleep(2)
+    return started
 
 
 async def stop_fyers_websocket():

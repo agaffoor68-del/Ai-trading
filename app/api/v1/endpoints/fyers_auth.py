@@ -40,10 +40,20 @@ from app.core.models import FyersToken
 from app.core.auth import require_admin
 from app.core.datetime_utils import now_ist
 from app.services.fyers_token import save_fyers_token, clear_fyers_token
+from app.services.fyers_auth_state import (
+    get_fyers_auth_state,
+    mark_fyers_auth_invalid,
+    mark_fyers_auth_valid,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["fyers-auth"])
+
+
+def _auth_state_fields() -> dict:
+    """Extra status fields the frontend uses for the reconnect banner."""
+    return get_fyers_auth_state()
 
 # Fernet encryption for secrets at rest
 _fernet = None
@@ -405,6 +415,7 @@ async def fyers_callback(request: Request):
         # New credentials make any auth-failure cooldown obsolete; resume calls.
         from app.services.fyers_api import clear_auth_cooldown
         await clear_auth_cooldown()
+        mark_fyers_auth_valid()
         logger.info("Fyers access token committed to PostgreSQL and loaded into settings")
         
         logger.info(f"Fyers OAuth2 successful for client: {client_id[:4]}***")
@@ -459,71 +470,83 @@ async def fyers_logout(current_user=Depends(require_admin)):
 async def fyers_status():
     """
     Validate Fyers token by calling Fyers profile API.
-    Returns real connection status with token expiry info.
+
+    Returns real connection status with token expiry info plus the global auth
+    state set at startup, so the frontend can show "Reconnect Fyers" as soon
+    as a daily-expired token is detected.
     """
     from app.services.fyers_token import get_fyers_token, get_fyers_token_status
-    
-    # Get token from storage
+
     token = get_fyers_token()
-    
+    token_status: dict = {}
+
     if not token:
+        mark_fyers_auth_invalid("No Fyers token found. Please login.")
         return {
             "connected": False,
             "valid": False,
             "message": "No Fyers token found. Please login.",
             "token_expires_at": None,
-            "profile": None
+            "profile": None,
+            **_auth_state_fields(),
         }
-    
-    # Check token expiry (Fyers tokens expire at 6:30 AM IST daily)
+
+    # Check token expiry (Fyers tokens expire at 6:30 AM IST daily).
     try:
         token_status = get_fyers_token_status()
-        
         if not token_status.get("valid", False):
+            reason = token_status.get("message", "Token expired")
+            mark_fyers_auth_invalid(reason)
             return {
                 "connected": False,
                 "valid": False,
-                "message": token_status.get("message", "Token expired"),
+                "message": reason,
                 "token_expires_at": token_status.get("expires_at"),
-                "profile": None
+                "profile": None,
+                **_auth_state_fields(),
             }
     except Exception as e:
-        logger.warning(f"Could not check token expiry: {e}")
-    
+        logger.warning("Could not check token expiry: %s", e)
+
     # Validate token by calling Fyers profile API
     try:
-        # Use the fyers_api_client to make a profile call
         profile = await _get_fyers_profile(token)
-        
         if profile:
+            mark_fyers_auth_valid()
             return {
                 "connected": True,
                 "valid": True,
                 "message": "Fyers connected and token valid",
-                "token_expires_at": token_status.get("expires_at") if 'token_status' in locals() else None,
+                "token_expires_at": token_status.get("expires_at"),
                 "profile": {
                     "name": profile.get("name"),
                     "email": profile.get("email"),
                     "client_id": profile.get("fy_id") or profile.get("client_id"),
                     "pan": profile.get("pan"),
-                }
+                },
+                **_auth_state_fields(),
             }
-        else:
-            return {
-                "connected": False,
-                "valid": False,
-                "message": "Token validation failed - invalid response from Fyers",
-                "token_expires_at": None,
-                "profile": None
-            }
-    except Exception as e:
-        logger.error(f"Fyers profile validation failed: {e}")
+        reason = "Token validation failed - invalid response from Fyers"
+        mark_fyers_auth_invalid(reason)
         return {
             "connected": False,
             "valid": False,
-            "message": f"Token validation error: {str(e)}",
+            "message": reason,
             "token_expires_at": None,
-            "profile": None
+            "profile": None,
+            **_auth_state_fields(),
+        }
+    except Exception as e:
+        reason = f"Token validation error: {e}"
+        mark_fyers_auth_invalid(reason)
+        logger.error("Fyers profile validation failed: %s", e)
+        return {
+            "connected": False,
+            "valid": False,
+            "message": reason,
+            "token_expires_at": None,
+            "profile": None,
+            **_auth_state_fields(),
         }
 
 
