@@ -19,6 +19,7 @@ from app.core.datetime_utils import IST, now_ist
 from app.core.market_calendar import MarketCalendar
 from app.services.fyers_history_service import (
     CircuitOpen,
+    FyersAuthExpired,
     FyersRateLimit,
     fyers_history_service,
 )
@@ -442,6 +443,14 @@ async def get_candles(
 
     try:
         result = await fyers_history_service.get_history(symbol, interval, days)
+    except FyersAuthExpired as exc:
+        # Expired/invalid token -> HTTP 401 with a code the frontend already
+        # recognises, plus a backoff hint so polling clients slow down.
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "FYERS_TOKEN_EXPIRED", "message": str(exc)},
+            headers={"Retry-After": str(exc.retry_after)},
+        )
     except FyersRateLimit as exc:
         # Upstream Fyers rate limit (HTTP 429 / code 1015) -> surface as HTTP 429
         raise HTTPException(

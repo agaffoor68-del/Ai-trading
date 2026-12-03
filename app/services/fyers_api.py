@@ -69,6 +69,60 @@ async def _wait_for_fyers_slot() -> None:
             await asyncio.sleep(delay)
         _fallback_next_request = time.monotonic() + 1 / 3
 
+
+# ---------------------------------------------------------------------------
+# Auth-failure cooldown
+# ---------------------------------------------------------------------------
+# Once Fyers rejects a request with 401 (expired / invalid token), every REST
+# call pauses for a short window.  This stops the 401 flood in the logs and
+# protects the provider until the user reconnects.  The Redis key shares the
+# pause across workers; the local timestamp is the fallback when Redis is down.
+_AUTH_COOLDOWN_KEY = "fyers:auth:cooldown"
+_AUTH_COOLDOWN_SECS = 300
+_auth_cooldown_until = 0.0
+
+
+def _cooldown_client():
+    return redis_tick_store._client if redis_tick_store.is_connected() else None
+
+
+async def is_auth_cooldown_active() -> bool:
+    """True while a recent 401 is suppressing further Fyers REST calls."""
+    client = _cooldown_client()
+    if client is not None:
+        try:
+            if await client.get(_AUTH_COOLDOWN_KEY) is not None:
+                return True
+        except Exception as exc:
+            logger.warning("Fyers auth cooldown read failed: %s", exc)
+    # Local fallback also covers a Redis write that failed after a 401.
+    return time.monotonic() < _auth_cooldown_until
+
+
+async def note_auth_failure(reason: str = "401") -> None:
+    """Pause all Fyers REST calls after an auth failure."""
+    global _auth_cooldown_until
+    _auth_cooldown_until = time.monotonic() + _AUTH_COOLDOWN_SECS
+    client = _cooldown_client()
+    if client is not None:
+        try:
+            await client.set(_AUTH_COOLDOWN_KEY, reason, ex=_AUTH_COOLDOWN_SECS)
+        except Exception as exc:
+            logger.warning("Fyers auth cooldown write failed: %s", exc)
+
+
+async def clear_auth_cooldown() -> None:
+    """Resume Fyers REST calls right away (used after a successful reconnect)."""
+    global _auth_cooldown_until
+    _auth_cooldown_until = 0.0
+    client = _cooldown_client()
+    if client is not None:
+        try:
+            await client.delete(_AUTH_COOLDOWN_KEY)
+        except Exception as exc:
+            logger.warning("Fyers auth cooldown clear failed: %s", exc)
+
+
 FYERS_API_BASE = "https://api-t1.fyers.in/api"
 FYERS_DATA_BASE = "https://api-t1.fyers.in/data"
 
@@ -250,6 +304,9 @@ class FyersAPIClient:
         working.  Returns ``{"candles": [[epoch, o, h, l, c, v], ...]}`` or
         ``{"error": str, "status": int}``.
         """
+        if await is_auth_cooldown_active():
+            return {"error": "Fyers token expired or invalid. Please re-login.", "status": 401}
+
         auth_header = self._get_auth_header()
         if not auth_header:
             return {"error": "Fyers not authenticated. Please login via /api/v1/fyers/login", "status": 401}
@@ -340,6 +397,7 @@ class FyersAPIClient:
                                 "provider_message": data.get("message"),
                             },
                         )
+                        await note_auth_failure("history-401")
                         return {"error": "Fyers token expired or invalid. Please re-login.", "status": 401}
 
                     if resp.status != 200 or data.get("s") != "ok":
@@ -460,6 +518,9 @@ class FyersAPIClient:
         Max 50 symbols per call.
         Returns: { "d": [ { "v": { "symbol": "NSE:NIFTY50-INDEX", "ltp": 24345.85, "ch": 124.35, "chp": 0.51 } } ] }
         """
+        if await is_auth_cooldown_active():
+            return {"error": "Fyers token expired or invalid. Please re-login.", "status": 401}
+
         # Check if token is available
         auth_header = self._get_auth_header()
         if not auth_header:
@@ -509,7 +570,8 @@ class FyersAPIClient:
                         error_text = await resp.text()
                         logger.error(f"Fyers quotes API error: HTTP {resp.status} - {error_text}")
                         if resp.status == 401:
-                            return {"error": "Fyers token expired or invalid. Please re-login."}
+                            await note_auth_failure("quotes-401")
+                            return {"error": "Fyers token expired or invalid. Please re-login.", "status": 401}
                         # Continue with other batches
                         continue
                     
@@ -519,8 +581,9 @@ class FyersAPIClient:
                     
                     if data.get("code") != 200:
                         logger.error(f"Fyers quotes error code: {data.get('code')} - {data.get('message')}")
-                        if data.get("code") == 401:
-                            return {"error": "Fyers token expired or invalid. Please re-login."}
+                        if data.get("code") in (401, -16, -15):
+                            await note_auth_failure("quotes-401")
+                            return {"error": "Fyers token expired or invalid. Please re-login.", "status": 401}
                         # Continue with other batches
                         continue
                     
@@ -558,6 +621,9 @@ class FyersAPIClient:
         Fetch user profile from Fyers API to validate token.
         GET https://api.fyers.in/api/v3/profile
         """
+        if await is_auth_cooldown_active():
+            return {}
+
         auth_header = f"{settings.FYERS_CLIENT_ID}:{access_token}"
         if not settings.FYERS_CLIENT_ID:
             logger.warning("get_profile called without FYERS_CLIENT_ID configured")
@@ -585,10 +651,16 @@ class FyersAPIClient:
                 timeout=self.FYERS_TIMEOUT
             ) as resp:
                 if resp.status != 200:
+                    if resp.status == 401:
+                        await note_auth_failure("profile-401")
                     logger.warning(f"Fyers profile API returned {resp.status}")
                     return {}
                 data = await resp.json()
-                
+
+                if data.get("code") in (401, -16, -15):
+                    await note_auth_failure("profile-401")
+                    return {}
+
                 if data.get("code") == 200 and data.get("data"):
                     profile = data["data"]
                     if redis_client is not None:

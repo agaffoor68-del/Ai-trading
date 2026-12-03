@@ -13,6 +13,11 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# Sentinel stored while the breaker is in its open/cooldown window.  A plain
+# counter cannot represent "open": the previous implementation reset the key
+# to '0' when it opened, so is_open() could never see the threshold again.
+_OPEN_VALUE = "OPEN"
+
 # Atomic failure counter with open window:
 #   - KEYS[1] = breaker key
 #   - ARGV[1] = fail_threshold
@@ -21,13 +26,16 @@ logger = logging.getLogger(__name__)
 #          0 when the circuit should OPEN.
 _CIRCUIT_BREAKER_SCRIPT = """
 local key = KEYS[1]
-local fail_count = tonumber(redis.call('GET', key) or '0')
-if fail_count >= tonumber(ARGV[1]) then
-    redis.call('SET', key, '0', 'EX', tonumber(ARGV[2]))
+local state = redis.call('GET', key)
+if state == 'OPEN' then
     return 0
 end
-redis.call('INCR', key)
-redis.call('EXPIRE', key, tonumber(ARGV[2]))
+local fail_count = tonumber(state or '0') + 1
+if fail_count >= tonumber(ARGV[1]) then
+    redis.call('SET', key, 'OPEN', 'EX', tonumber(ARGV[2]))
+    return 0
+end
+redis.call('SET', key, fail_count, 'EX', tonumber(ARGV[2]))
 return 1
 """
 
@@ -45,13 +53,24 @@ class RedisCircuitBreaker:
     async def is_open(self) -> bool:
         """True when the failure counter reached the threshold within the open window."""
         try:
-            count = int(self.redis.get(self.key) or 0)
+            # The redis-py asyncio client returns a coroutine here.  The old
+            # code omitted ``await``, so int() raised TypeError, the broad
+            # except hid it and the breaker never opened (plus a
+            # "coroutine was never awaited" RuntimeWarning on every call).
+            val = await self.redis.get(self.key)
         except Exception:
             # Fail open: never block traffic on a Redis hiccup.
             return False
-        return count >= self.fail_threshold
+        if isinstance(val, (bytes, bytearray)):
+            val = val.decode("utf-8", "replace")
+        if val == _OPEN_VALUE:
+            return True
+        try:
+            return int(val or 0) >= self.fail_threshold
+        except (TypeError, ValueError):
+            return False
 
-    async def record_failure(self) -> None:
+    async def record_failure(self, reason: str = "") -> None:
         """Record a consecutive failure; opens the circuit when the threshold is hit."""
         try:
             opened = await self.redis.eval(
@@ -62,10 +81,12 @@ class RedisCircuitBreaker:
                 float(self.open_secs),
             )
             if not opened:
+                suffix = f" ({reason})" if reason else ""
                 logger.warning(
-                    "Circuit breaker '%s' OPENED after %s failures",
+                    "Circuit breaker '%s' OPENED after %s failures%s",
                     self.name,
                     self.fail_threshold,
+                    suffix,
                 )
         except Exception as exc:
             # Fail open on infra errors: never take the whole platform down.

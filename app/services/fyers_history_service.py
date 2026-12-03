@@ -72,6 +72,7 @@ OPEN_SECS = 60               # how long breaker stays open
 STALE_BUCKETS = 5            # previous buckets scanned for stale fallback
 RATE_LIMIT_RETRY_AFTER = 30  # seconds advised to client on HTTP 429
 CIRCUIT_OPEN_RETRY_AFTER = 60  # seconds advised to client on HTTP 503
+AUTH_RETRY_AFTER = 300  # matches the REST client's auth-failure cooldown
 
 
 def _cache_ttl(resolution: str) -> int:
@@ -92,6 +93,14 @@ class CircuitOpen(Exception):
     """Raised when the circuit breaker is open and no stale data is available."""
 
     def __init__(self, message: str = "Circuit breaker open", retry_after: int = CIRCUIT_OPEN_RETRY_AFTER):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class FyersAuthExpired(Exception):
+    """Raised when Fyers rejects the token (HTTP 401 / expired credentials)."""
+
+    def __init__(self, message: str = "Fyers token expired or invalid. Please re-login.", retry_after: int = AUTH_RETRY_AFTER):
         super().__init__(message)
         self.retry_after = retry_after
 
@@ -190,6 +199,7 @@ class FyersHistoryService:
 
         Raises:
             FyersRateLimit: Fyers answered 429/1015 — caller should surface HTTP 429.
+            FyersAuthExpired: Fyers rejected the token — caller should surface HTTP 401.
             CircuitOpen: breaker open and no stale data available — caller should surface HTTP 503.
         """
         # Type boundary: the cache key and the provider call both assume a str.
@@ -244,6 +254,13 @@ class FyersHistoryService:
             if isinstance(result, dict) and result.get("status") == 429:
                 raise FyersRateLimit(result.get("error") or "Too many requests", retry_after=RATE_LIMIT_RETRY_AFTER)
 
+            # Auth failures previously fell through to an empty candle list and
+            # never reached the breaker, so every polling client kept retrying.
+            if isinstance(result, dict) and result.get("status") == 401:
+                raise FyersAuthExpired(
+                    result.get("error") or "Fyers token expired or invalid. Please re-login."
+                )
+
             if isinstance(result, dict) and result.get("candles"):
                 if breaker is not None:
                     await breaker.record_success()
@@ -254,6 +271,13 @@ class FyersHistoryService:
             # No candles (auth/empty/etc.) -> do not cache
             return HistoryResult(candles=[])
 
+        except FyersAuthExpired:
+            # Feed auth failures to the same breaker as rate limits so repeated
+            # 401s are throttled instead of hammering Fyers on every poll.
+            if breaker is not None:
+                await breaker.record_failure("token-expired")
+            logger.warning("Fyers auth failure for %s@%s", symbol, resolution)
+            raise
         except FyersRateLimit:
             if breaker is not None:
                 await breaker.record_failure()

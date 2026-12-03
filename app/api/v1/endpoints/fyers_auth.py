@@ -402,6 +402,9 @@ async def fyers_callback(request: Request):
         settings.FYERS_ACCESS_TOKEN = access_token
         settings.FYERS_CLIENT_ID = client_id
         settings.FYERS_CLIENT_SECRET = client_secret
+        # New credentials make any auth-failure cooldown obsolete; resume calls.
+        from app.services.fyers_api import clear_auth_cooldown
+        await clear_auth_cooldown()
         logger.info("Fyers access token committed to PostgreSQL and loaded into settings")
         
         logger.info(f"Fyers OAuth2 successful for client: {client_id[:4]}***")
@@ -444,6 +447,8 @@ async def fyers_logout(current_user=Depends(require_admin)):
         db.close()
         settings.FYERS_ACCESS_TOKEN = None
         clear_fyers_token()
+        from app.services.fyers_api import clear_auth_cooldown
+        await clear_auth_cooldown()
         return {"status": "success", "message": "Fyers token cleared"}
     except Exception as e:
         logger.error(f"Failed to clear Fyers token: {str(e)}")

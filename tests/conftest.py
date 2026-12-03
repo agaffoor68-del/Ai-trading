@@ -16,6 +16,7 @@ did not happen.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import tempfile
@@ -236,3 +237,19 @@ def enabled_config(user_id):
         db.add(config)
         db.commit()
     return config
+
+
+@pytest.fixture(autouse=True)
+def _reset_fyers_auth_cooldown():
+    """Keep the process-wide auth-failure cooldown from leaking between tests."""
+    try:
+        from app.services import fyers_api
+
+        asyncio.run(fyers_api.clear_auth_cooldown())
+    except Exception:
+        pass
+    yield
+    try:
+        asyncio.run(fyers_api.clear_auth_cooldown())
+    except Exception:
+        pass
