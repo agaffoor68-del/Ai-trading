@@ -62,15 +62,19 @@ NEWS_SOURCES: Tuple[Dict[str, Any], ...] = (
     {"name": "BSE", "region": "india", "url": "https://www.bseindia.com/rss/corporate-announcements.xml",
      "reliability": "primary", "sectors": ["corporate"]},
     {"name": "SEBI", "region": "india", "url": "https://www.sebi.gov.in/rss/sebispeeches.xml",
-     "reliability": "primary", "sectors": ["regulation"]},
+     "reliability": "primary", "sectors": ["regulation"], "enabled": False,
+     "disabled_reason": (
+         "SEBI RSS endpoint returns HTTP 404 (Not Found); no live feed at this URL. "
+         "Regulator news stays covered by Google News India Markets and keyword classification."
+     )},
     {"name": "Economic Times Markets", "region": "india",
      "url": "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms",
      "reliability": "secondary", "sectors": ["markets"]},
     {"name": "Moneycontrol", "region": "india",
      "url": "https://www.moneycontrol.com/rss/business.xml",
      "reliability": "secondary", "sectors": ["markets"]},
-    {"name": "Business Standard", "region": "india",
-     "url": "https://www.business-standard.com/rss/latest.xml",
+    {"name": "Moneycontrol Latest News", "region": "india",
+     "url": "https://www.moneycontrol.com/rss/latestnews.xml",
      "reliability": "secondary", "sectors": ["markets"]},
     {"name": "PIB", "region": "india", "url": "https://pib.gov.in/RssMainPage.aspx?lang=1",
      "reliability": "primary", "sectors": ["policy"], "enabled": False,
@@ -84,13 +88,17 @@ NEWS_SOURCES: Tuple[Dict[str, Any], ...] = (
      "reliability": "primary", "sectors": ["central_bank", "macro"]},
     {"name": "Reuters Markets", "region": "global",
      "url": "https://www.reuters.com/business/finance/rss.xml",
-     "reliability": "secondary", "sectors": ["markets"]},
+     "reliability": "secondary", "sectors": ["markets"], "enabled": False,
+     "disabled_reason": (
+         "Reuters retired its public RSS endpoints; returns HTTP 401 (Unauthorized). "
+         "Global-market coverage stays via CNBC, Google News Global Markets and Investing.com."
+     )},
     {"name": "CNBC", "region": "global", "url": "https://www.cnbc.com/id/100003114/device/rss/rss.html",
      "reliability": "secondary", "sectors": ["markets"]},
     {"name": "Market Watch", "region": "global",
      "url": "https://feeds.marketwatch.com/marketwatch/topstories/",
      "reliability": "secondary", "sectors": ["markets"], "enabled": False,
-     "disabled_reason": "MarketWatch feed returns HTTP 400/blocks datacenter IPs; global news covered by Reuters/CNBC/Google News"},
+     "disabled_reason": "MarketWatch feed returns HTTP 400/blocks datacenter IPs; global news covered by CNBC/Google News/Investing.com"},
     {"name": "Google News Global Markets", "region": "global",
      "url": "https://news.google.com/rss/search?q=global%20stock%20markets%20economy&hl=en-US&gl=US&ceid=US:en",
      "reliability": "secondary", "sectors": ["markets", "macro"]},
