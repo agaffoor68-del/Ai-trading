@@ -94,9 +94,15 @@ def test_open_breaker_blocks_before_calling_fyers(monkeypatch):
     async def _no_redis():
         return None
 
+    async def _no_yahoo(*args, **kwargs):
+        # Isolate the breaker assertion from the new Yahoo fallback (which is
+        # covered separately in test_candles_rate_limit_fallback.py).
+        return None
+
     service = hs.FyersHistoryService()
     monkeypatch.setattr(service, "_ensure_redis", _no_redis)
     monkeypatch.setattr(service, "_circuit_breaker", breaker)
+    monkeypatch.setattr(hs, "fetch_candles_from_yahoo", _no_yahoo)
     monkeypatch.setattr(hs.fyers_api_client, "get_history", _auth_result)
 
     for _ in range(2):

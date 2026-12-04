@@ -383,9 +383,16 @@ export function useAISignals(symbols: string[] = ["NIFTY", "BANKNIFTY", "FINNIFT
 export function useCandles(symbol: string, interval = "5m", days = 5) {
   const key = symbol ? `/api/v1/market/candles?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&days=${days}` : null;
   const { data, error, isLoading, mutate } = useSWR<any>(key, key ? createFetcher<any>(key) : null, {
-    // Candle history is immutable once closed; refresh on the chart's own
-    // cadence instead of once per second.
-    refreshInterval: 60000, revalidateOnFocus: true, revalidateOnReconnect: true, dedupingInterval: 30000,
+    // Historical candles must NOT be re-requested on every price tick or focus
+    // event -- that is what exhausts the Fyers 5 req/s plan limit.  The SWR key
+    // already changes on symbol / timeframe / days, so those still refetch
+    // immediately; everything else is capped at one request per 5 minutes.
+    // Live ticks only mutate the last candle locally in CandlestickChart.
+    refreshInterval: 300000,
+    dedupingInterval: 300000,
+    revalidateOnFocus: false,
+    revalidateOnReconnect: false,
+    revalidateIfStale: false,
   });
   const sessionExpired = isFyersSessionExpired(error);
   return {

@@ -69,6 +69,73 @@ def to_yahoo_symbol(symbol: str) -> str:
     return f"{key}.NS"
 
 
+# Explicit Fyers v3 ticker -> Yahoo Finance ticker map.  Fyers index tickers
+# contain a colon and an ``-INDEX`` suffix, which the generic ``to_yahoo_symbol``
+# would pass through verbatim (Yahoo would return an empty chart for those).
+FYERS_TO_YAHOO: dict[str, str] = {
+    "NSE:NIFTY50-INDEX": "^NSEI",
+    "NSE:NIFTYBANK-INDEX": "^NSEBANK",
+    "NSE:FINNIFTY-INDEX": "^NSEFIN",
+    "NSE:MIDCPNIFTY-INDEX": "^NSEMDCP50",
+    "NSE:INDIAVIX-INDEX": "^INDIAVIX",
+    "BSE:SENSEX-INDEX": "^BSESN",
+}
+
+# Fyers resolution -> closest Yahoo chart interval.  Yahoo does not offer every
+# Fyers granularity, so unsupported intraday steps round up to the next one.
+FYERS_RESOLUTION_TO_YAHOO: dict[str, str] = {
+    "1": "1m", "2": "2m", "3": "5m", "5": "5m", "10": "15m",
+    "15": "15m", "20": "30m", "25": "30m", "30": "30m", "45": "60m",
+    "60": "60m", "120": "60m", "240": "60m",
+    "D": "1d", "W": "1wk", "MN": "1mo",
+}
+
+# Maximum lookback Yahoo allows for each interval (used to clamp ``days``).
+YAHOO_MAX_DAYS: dict[str, int] = {
+    "1m": 7, "2m": 60, "5m": 60, "15m": 60, "30m": 60,
+    "60m": 730, "90m": 730, "1h": 730,
+}
+
+
+def fyers_to_yahoo_symbol(symbol: str) -> str:
+    """Map a Fyers v3 ticker to its Yahoo Finance equivalent.
+
+    Examples::
+
+        NSE:NIFTY50-INDEX -> ^NSEI
+        NSE:RELIANCE-EQ   -> RELIANCE.NS
+        BSE:SENSEX-INDEX  -> ^BSESN
+    """
+    key = (symbol or "").strip().upper()
+    if key in FYERS_TO_YAHOO:
+        return FYERS_TO_YAHOO[key]
+
+    # Equities: NSE:<NAME>-EQ / BSE:<NAME>-EQ -> <NAME>.NS / <NAME>.BO
+    for prefix, suffix in (("NSE:", ".NS"), ("BSE:", ".BO")):
+        if key.startswith(prefix):
+            name = key[len(prefix):].split(":")[0]
+            for cut in ("-EQ", "-INDEX", "-FUT", "-CE", "-PE"):
+                name = name.replace(cut, "")
+            if name:
+                return f"{name}{suffix}"
+
+    return to_yahoo_symbol(symbol)
+
+
+def resolution_to_yahoo_interval(resolution: str) -> str:
+    """Translate a Fyers resolution (e.g. ``5``/``D``) to a Yahoo interval."""
+    key = (resolution or "").strip().upper()
+    return FYERS_RESOLUTION_TO_YAHOO.get(key, "5m")
+
+
+def yahoo_range_for_days(interval: str, days: int) -> str:
+    """Pick a Yahoo ``range`` that is valid for the interval and lookback."""
+    if interval in ("1d", "1wk", "1mo"):
+        return "max"
+    max_days = YAHOO_MAX_DAYS.get(interval, 60)
+    return f"{max(1, min(int(days or 1), max_days))}d"
+
+
 def _fetch_json(url: str, timeout: int = 30) -> dict:
     req = urllib.request.Request(
         url,

@@ -15,6 +15,8 @@ import aiohttp
 
 from app.core.config import settings
 from app.core.error_log import ErrorCategory, classify_fyers_message, log_error
+from app.core.rate_limiter import FYERS_GLOBAL_RATE_PER_SEC, RedisRateLimiter, make_fyers_limiter
+from app.core.redis_client import get_redis
 from app.services.fyers_token import get_fyers_token
 from app.core.symbol_map import to_fyers
 from app.services.redis_ws import redis_tick_store
@@ -27,47 +29,50 @@ logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 _fallback_rate_lock = asyncio.Lock()
 _fallback_next_request = 0.0
+_fyers_limiter: Optional[RedisRateLimiter] = None
+_fyers_limiter_client: Any = None
 
-_RATE_LIMIT_SCRIPT = """
-local key = KEYS[1]
-local now = tonumber(ARGV[1])
-local capacity = tonumber(ARGV[2])
-local refill = tonumber(ARGV[3])
-local state = redis.call('HMGET', key, 'tokens', 'updated')
-local tokens = tonumber(state[1]) or capacity
-local updated = tonumber(state[2]) or now
-tokens = math.min(capacity, tokens + math.max(0, now - updated) * refill)
-if tokens >= 1 then
-  redis.call('HMSET', key, 'tokens', tokens - 1, 'updated', now)
-  redis.call('EXPIRE', key, 10)
-  return 0
-end
-local wait = (1 - tokens) / refill
-redis.call('HMSET', key, 'tokens', tokens, 'updated', now)
-redis.call('EXPIRE', key, 10)
-return math.ceil(wait * 1000)
-"""
+
+async def _limiter_client():
+    """Prefer the shared Redis pool, then the tick-store pool."""
+    try:
+        client = await get_redis()
+    except Exception:
+        client = None
+    if client is not None:
+        return client
+    if redis_tick_store.is_connected():
+        return redis_tick_store._client
+    return None
+
 
 async def _wait_for_fyers_slot() -> None:
-    """Apply a shared Redis token bucket, falling back to a paced local limiter."""
-    client = redis_tick_store._client if redis_tick_store.is_connected() else None
+    """Wait for the one global Fyers budget (4 req/s) before any HTTP call.
+
+    Every REST method in this client awaits this function, so the cap covers
+    history, quotes and profile alike -- not just the AI scanner.  The token
+    bucket lives in Redis so all uvicorn workers share a single budget; a local
+    paced limiter enforces the same 4 req/s when Redis is unavailable.  We wait
+    for a slot instead of raising, so the limiter itself never produces a 429.
+    """
+    global _fyers_limiter, _fyers_limiter_client, _fallback_next_request
+
+    client = await _limiter_client()
     if client is not None:
-        try:
-            while True:
-                wait_ms = await client.eval(
-                    _RATE_LIMIT_SCRIPT, 1, "fyers:api:rate-limit", time.time(), 3, 3
-                )
-                if wait_ms <= 0:
-                    return
-                await asyncio.sleep(wait_ms / 1000)
-        except Exception as exc:
-            logger.warning("Fyers Redis rate limiter unavailable; using local limiter: %s", exc)
-    global _fallback_next_request
+        if _fyers_limiter is None or _fyers_limiter_client is not client:
+            _fyers_limiter = make_fyers_limiter(client)
+            _fyers_limiter_client = client
+        # ``acquire`` already sleeps while tokens refill.  If a long deadline
+        # expires, wait again rather than failing the caller's request.
+        while not await _fyers_limiter.acquire(timeout=30.0):
+            logger.warning("Still waiting for a global Fyers rate-limit slot")
+
     async with _fallback_rate_lock:
         delay = _fallback_next_request - time.monotonic()
         if delay > 0:
             await asyncio.sleep(delay)
-        _fallback_next_request = time.monotonic() + 1 / 3
+        now = time.monotonic()
+        _fallback_next_request = max(now, _fallback_next_request) + 1.0 / FYERS_GLOBAL_RATE_PER_SEC
 
 
 # ---------------------------------------------------------------------------

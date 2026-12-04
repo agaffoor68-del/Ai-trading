@@ -26,7 +26,6 @@ except ImportError:  # pragma: no cover - redis is a declared dependency
     HAS_REDIS = False
 
 from app.core.redis_client import get_redis
-from app.core.rate_limiter import RedisRateLimiter
 from app.core.circuit_breaker import RedisCircuitBreaker
 from app.services.fyers_api import fyers_api_client
 from app.utils.symbols import normalize_symbol, normalize_symbols
@@ -62,11 +61,11 @@ INTERVAL_TO_RESOLUTION = {
     "1mo": "MN", "1M": "MN", "month": "MN",
 }
 
-# Tuning
-HISTORY_RATE_PER_SEC = 1.5   # sustained shared limit for all history calls
-HISTORY_BURST = 3            # small burst allowance
-QUOTE_RATE_PER_SEC = 5.0     # separate limiter for live quotes
-QUOTE_BURST = 10
+# Tuning.  Rate limiting is centralised in fyers_api._wait_for_fyers_slot():
+# ONE RedisRateLimiter at 4 req/s for every Fyers REST call.  This service does
+# not add a second bucket, which would double-count tokens and halve throughput.
+MIN_INTRADAY_CACHE_TTL = 60
+DAILY_CACHE_TTL = 300
 FAIL_THRESHOLD = 3           # consecutive failures before breaker opens
 OPEN_SECS = 60               # how long breaker stays open
 STALE_BUCKETS = 5            # previous buckets scanned for stale fallback
@@ -76,9 +75,14 @@ AUTH_RETRY_AFTER = 300  # matches the REST client's auth-failure cooldown
 
 
 def _cache_ttl(resolution: str) -> int:
-    """Roughly bucket_seconds // 10, clamped to [20, 3600]."""
-    bucket = RESOLUTION_SECONDS.get(resolution, 300)
-    return max(20, min(3600, bucket // 10))
+    """Fresh-data TTL: >=60s intraday, >=5min for daily/weekly/monthly.
+
+    Payloads stay in Redis for 3x this TTL so stale-while-revalidate can still
+    find the previous bucket during a Fyers outage.
+    """
+    if resolution in {"D", "W", "MN"}:
+        return DAILY_CACHE_TTL
+    return max(MIN_INTRADAY_CACHE_TTL, RESOLUTION_SECONDS.get(resolution, 300) // 5)
 
 
 class FyersRateLimit(Exception):
@@ -110,6 +114,67 @@ class HistoryResult:
     candles: List[List[Any]]
     from_cache: bool = False
     stale: bool = False
+    source: str = "fyers"
+
+
+async def fetch_candles_from_yahoo(
+    symbol: str,
+    resolution: str,
+    days: int,
+    cache_key: Optional[str] = None,
+    ttl: Optional[int] = None,
+    redis: Optional[Any] = None,
+) -> Optional[HistoryResult]:
+    """Fetch OHLCV from Yahoo Finance when Fyers is rate-limited or down.
+
+    The Yahoo chart API uses a blocking ``urllib`` call, so it runs in a worker
+    thread.  Returned rows use the same ``[time, o, h, l, c, v]`` shape as Fyers
+    candles, which keeps every downstream consumer (chart, indicators, AI
+    scanner) unchanged.  A successful result is written to the normal candle
+    cache, so subsequent polls hit neither Fyers nor Yahoo again.
+    """
+    try:
+        from app.services.yfinance_data_service import (
+            fetch_ohlcv,
+            fyers_to_yahoo_symbol,
+            resolution_to_yahoo_interval,
+            yahoo_range_for_days,
+        )
+
+        yahoo_symbol = fyers_to_yahoo_symbol(symbol)
+        interval = resolution_to_yahoo_interval(resolution)
+        range_ = yahoo_range_for_days(interval, days)
+        payload = await asyncio.to_thread(fetch_ohlcv, yahoo_symbol, interval, range_)
+
+        rows: List[List[Any]] = []
+        for candle in payload or []:
+            values = [candle.get(k) for k in ("open", "high", "low", "close", "volume")]
+            if any(v is None for v in values[:4]):
+                continue
+            rows.append([
+                int(candle["time"]),
+                *[float(v) for v in values[:4]],
+                float(values[4] or 0),
+            ])
+        if not rows:
+            return None
+        rows.sort(key=lambda row: row[0])
+
+        if redis is not None and cache_key and ttl:
+            try:
+                await redis.setex(
+                    cache_key,
+                    ttl * 3,
+                    json.dumps({"candles": rows, "ts": int(time.time()), "source": "yahoo"}),
+                )
+            except Exception as exc:
+                logger.warning("Yahoo fallback cache write failed: %s", exc)
+
+        logger.info("Yahoo fallback supplied %d candles for %s (%s)", len(rows), symbol, yahoo_symbol)
+        return HistoryResult(candles=rows, from_cache=False, source="yahoo")
+    except Exception as exc:
+        logger.warning("Yahoo Finance fallback failed for %s: %s", symbol, exc)
+        return None
 
 
 class FyersHistoryService:
@@ -127,16 +192,14 @@ class FyersHistoryService:
             return
         self._initialized = True
         self._redis: Optional[aioredis.Redis] = None
-        self._history_limiter: Optional[RedisRateLimiter] = None
-        self._quotes_limiter: Optional[RedisRateLimiter] = None
         self._circuit_breaker: Optional[RedisCircuitBreaker] = None
+        # No local rate limiter: fyers_api._wait_for_fyers_slot() is the single
+        # global RedisRateLimiter for every Fyers REST call.
 
     async def _ensure_redis(self) -> Optional[aioredis.Redis]:
         if self._redis is None:
             self._redis = await get_redis()
             if self._redis is not None:
-                self._history_limiter = RedisRateLimiter(self._redis, "fyers:history", HISTORY_RATE_PER_SEC, HISTORY_BURST)
-                self._quotes_limiter = RedisRateLimiter(self._redis, "fyers:quotes", QUOTE_RATE_PER_SEC, QUOTE_BURST)
                 self._circuit_breaker = RedisCircuitBreaker(self._redis, "fyers:history", FAIL_THRESHOLD, OPEN_SECS)
         return self._redis
 
@@ -190,7 +253,12 @@ class FyersHistoryService:
             if cached:
                 data = json.loads(cached)
                 logger.warning("Serving stale history from previous bucket: %s", key)
-                return HistoryResult(candles=data.get("candles") or [], from_cache=True, stale=True)
+                return HistoryResult(
+                    candles=data.get("candles") or [],
+                    from_cache=True,
+                    stale=True,
+                    source=data.get("source", "fyers"),
+                )
         return None
 
     async def get_history(self, symbol: str, interval: str, days: int = 5) -> HistoryResult:
@@ -220,7 +288,12 @@ class FyersHistoryService:
         if redis is not None:
             cached = await redis.get(cache_key)
         if cached:
-            return HistoryResult(candles=json.loads(cached).get("candles") or [], from_cache=True)
+            data = json.loads(cached)
+            return HistoryResult(
+                candles=data.get("candles") or [],
+                from_cache=True,
+                source=data.get("source", "fyers"),
+            )
 
         # 2) Circuit open -> serve stale if possible, else raise CircuitOpen
         breaker = self._circuit_breaker
@@ -228,6 +301,11 @@ class FyersHistoryService:
             stale = await self._get_stale(symbol, resolution, range_from, range_to, days)
             if stale is not None:
                 return stale
+            fallback = await fetch_candles_from_yahoo(
+                symbol, resolution, days, cache_key, ttl, redis
+            )
+            if fallback is not None:
+                return fallback
             raise CircuitOpen()
 
         # 3) Single-flight: only one worker calls Fyers for this bucket
@@ -238,17 +316,16 @@ class FyersHistoryService:
         if not acquired and redis is not None:
             waited = await self._wait_for_cache(cache_key)
             if waited:
-                return HistoryResult(candles=waited.get("candles") or [], from_cache=True)
+                return HistoryResult(
+                    candles=waited.get("candles") or [],
+                    from_cache=True,
+                    source=waited.get("source", "fyers"),
+                )
             acquired = True  # lock may have expired; proceed
 
         try:
-            # 4) Global rate limit (shared via Redis token bucket)
-            if redis is not None and self._history_limiter is not None:
-                got_token = await self._history_limiter.acquire(timeout=5.0)
-                if not got_token:
-                    raise FyersRateLimit("Rate limiter timeout", retry_after=5)
-
-            # 5) Call Fyers — NO retries on 429/1015 at this layer either
+            # 4) Call Fyers — NO retries on 429/1015 at this layer either.
+            # The global 4 req/s limiter is awaited inside fyers_api_client.
             result = await fyers_api_client.get_history(symbol, resolution, range_from, range_to)
 
             if isinstance(result, dict) and result.get("status") == 429:
@@ -265,8 +342,20 @@ class FyersHistoryService:
                 if breaker is not None:
                     await breaker.record_success()
                 if redis is not None:
-                    await redis.setex(cache_key, ttl * 3, json.dumps({"candles": result["candles"], "ts": int(time.time())}))
+                    await redis.setex(
+                        cache_key,
+                        ttl * 3,
+                        json.dumps({"candles": result["candles"], "ts": int(time.time()), "source": "fyers"}),
+                    )
                 return HistoryResult(candles=result["candles"])
+
+            # Provider-level failure (502/504/etc.) -> fall back to Yahoo.
+            if isinstance(result, dict) and result.get("error"):
+                fallback = await fetch_candles_from_yahoo(
+                    symbol, resolution, days, cache_key, ttl, redis
+                )
+                if fallback is not None:
+                    return fallback
 
             # No candles (auth/empty/etc.) -> do not cache
             return HistoryResult(candles=[])
@@ -291,6 +380,13 @@ class FyersHistoryService:
             stale = await self._get_stale(symbol, resolution, range_from, range_to, days)
             if stale is not None:
                 return stale
+            # No stale Fyers data: fetch the same window from Yahoo so the chart
+            # keeps working instead of showing a 429 to the user.
+            fallback = await fetch_candles_from_yahoo(
+                symbol, resolution, days, cache_key, ttl, redis
+            )
+            if fallback is not None:
+                return fallback
             raise
         except Exception:
             if redis is not None:
@@ -298,6 +394,12 @@ class FyersHistoryService:
                     await redis.delete(lock_key)
                 except Exception:
                     pass
+            # Network/timeout failures also fall back before surfacing an error.
+            fallback = await fetch_candles_from_yahoo(
+                symbol, resolution, days, cache_key, ttl, redis
+            )
+            if fallback is not None:
+                return fallback
             raise
 
         finally:

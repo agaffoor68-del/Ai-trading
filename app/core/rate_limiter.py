@@ -78,3 +78,25 @@ class RedisRateLimiter:
             if time.monotonic() + (wait_ms / 1000.0) > deadline:
                 return False
             await asyncio.sleep(min(wait_ms / 1000.0, 0.1))
+
+
+# Single global budget for every Fyers REST call (history, quotes, profile).
+# 4/s leaves one request/second of headroom under the broker's 5/s Standard
+# plan limit for other processes sharing the same API key.
+FYERS_GLOBAL_RATE_PER_SEC = 4.0
+FYERS_GLOBAL_BURST = 4
+FYERS_GLOBAL_LIMITER_NAME = "fyers:api"
+
+
+def make_fyers_limiter(redis: Any) -> RedisRateLimiter:
+    """Return the one limiter instance all Fyers REST calls share.
+
+    The Redis key is process-independent, so several uvicorn workers consume
+    from the same token bucket instead of each getting a full 4/s budget.
+    """
+    return RedisRateLimiter(
+        redis,
+        FYERS_GLOBAL_LIMITER_NAME,
+        FYERS_GLOBAL_RATE_PER_SEC,
+        FYERS_GLOBAL_BURST,
+    )

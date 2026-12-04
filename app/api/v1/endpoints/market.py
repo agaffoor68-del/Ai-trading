@@ -21,6 +21,7 @@ from app.services.fyers_history_service import (
     CircuitOpen,
     FyersAuthExpired,
     FyersRateLimit,
+    fetch_candles_from_yahoo,
     fyers_history_service,
 )
 from app.services.indicators.series import ema as ema_indicator
@@ -421,6 +422,44 @@ INTERVAL_TO_RESOLUTION = {
 }
 
 
+def _candle_payload(rows, source: str = "fyers", cached: bool = False) -> dict:
+    """Build the chart response from internal [time, o, h, l, c, v] rows.
+
+    ``source`` lets operators confirm a request was served from Redis cache,
+    Fyers, or the Yahoo Finance fallback without reading the logs.
+    """
+    candles = []
+    for row in rows:
+        if len(row) < 5:
+            continue
+        candles.append({
+            "time": int(row[0]),
+            "open": row[1],
+            "high": row[2],
+            "low": row[3],
+            "close": row[4],
+            "volume": row[5] if len(row) > 5 else 0,
+        })
+    candles.sort(key=lambda c: c["time"])
+
+    market_open = MarketCalendar().is_market_open(now_ist())
+    return {
+        "candles": candles,
+        "market_open": market_open,
+        "note": None if market_open else "Market closed - showing last available session data",
+        "source": source,
+        "cached": cached,
+    }
+
+
+async def _yahoo_fallback_payload(symbol: str, resolution: str, days: int) -> Optional[dict]:
+    """Last-resort Yahoo response used when the history service still raises."""
+    result = await fetch_candles_from_yahoo(symbol, resolution, days)
+    if result is not None and result.candles:
+        return _candle_payload(result.candles, source="yahoo")
+    return None
+
+
 @router.get("/candles")
 async def get_candles(
     symbol: str = Query(..., description="Fyers symbol, e.g. NSE:NIFTY50-INDEX"),
@@ -441,6 +480,9 @@ async def get_candles(
 
     symbol = to_fyers(symbol)
 
+    # The service checks the Redis candle cache first (bucket-aligned key,
+    # >=60s intraday / >=5min daily TTL) and only calls Fyers on a miss.
+    # Every Fyers call is gated by the single global 4 req/s RedisRateLimiter.
     try:
         result = await fyers_history_service.get_history(symbol, interval, days)
     except FyersAuthExpired as exc:
@@ -452,41 +494,27 @@ async def get_candles(
             headers={"Retry-After": str(exc.retry_after)},
         )
     except FyersRateLimit as exc:
-        # Upstream Fyers rate limit (HTTP 429 / code 1015) -> surface as HTTP 429
+        # 429/1015: the service already tried stale data and Yahoo. Retry the
+        # Yahoo fallback once more here so the dashboard chart never breaks.
+        fallback = await _yahoo_fallback_payload(symbol, resolution, days)
+        if fallback is not None:
+            return fallback
         raise HTTPException(
             status_code=429,
             detail={"code": "FYERS_RATE_LIMIT", "message": str(exc)},
             headers={"Retry-After": str(exc.retry_after)},
         )
     except CircuitOpen as exc:
-        # Circuit breaker open -> surface as HTTP 503 (retry later)
+        fallback = await _yahoo_fallback_payload(symbol, resolution, days)
+        if fallback is not None:
+            return fallback
         raise HTTPException(
             status_code=503,
             detail={"code": "CIRCUIT_OPEN", "message": str(exc)},
             headers={"Retry-After": str(exc.retry_after)},
         )
 
-    candles = []
-    for row in result.candles:
-        if len(row) < 5:
-            continue
-        candles.append({
-            "time": int(row[0]),
-            "open": row[1],
-            "high": row[2],
-            "low": row[3],
-            "close": row[4],
-            "volume": row[5] if len(row) > 5 else 0,
-        })
-    candles.sort(key=lambda c: c["time"])
-
-    market_cal = MarketCalendar()
-    market_open = market_cal.is_market_open(now_ist())
-    return {
-        "candles": candles,
-        "market_open": market_open,
-        "note": None if market_open else "Market closed - showing last available session data",
-    }
+    return _candle_payload(result.candles, source=result.source, cached=result.from_cache)
 
 
 @router.get("/quote/{symbol}")
