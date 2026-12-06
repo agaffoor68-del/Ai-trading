@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Radar · OpenAlgo</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/ai_radar.css') }}">
+</head>
+<body
+  data-signal-url="{{ signal_url }}"
+  data-refresh-seconds="{{ refresh_seconds }}"
+  data-signal-file="{{ signal_file }}"
+>
+  <header class="topbar">
+    <div class="titles">
+      <h1>Grok AI Radar</h1>
+      <p class="sub">5-stage pipeline · news → indicators → Grok → execution</p>
+    </div>
+    <div class="actions">
+      <button id="refresh" class="btn" type="button">Refresh</button>
+      <a class="btn ghost" href="/">Back to OpenAlgo</a>
+    </div>
+  </header>
+
+  <main id="board" class="grid" aria-live="polite" aria-busy="true">
+    <p class="note" id="placeholder">Loading latest signal…</p>
+  </main>
+
+  <footer class="foot">
+    <span>Signal file: <code>{{ signal_file }}</code></span>
+    <span id="checked">Not checked yet</span>
+    <span>Auto-refresh every {{ refresh_seconds // 60 }} min</span>
+  </footer>
+
+  <script src="{{ url_for('static', filename='js/ai_radar.js') }}" defer></script>
+</body>
+</html>

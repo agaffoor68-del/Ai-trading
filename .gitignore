@@ -151,3 +151,7 @@ docs/audit/qa_audit/**/qa_sandbox_*.csv
 docs/audit/qa_audit/**/qa_live_*.csv
 # Excel writes a ~$-prefixed lock file next to any workbook left open.
 docs/audit/qa_audit/**/~$*
+
+# AlphaTradePro AI Radar signal (written by ai_core/strategy/ai_trading_strategy.py)
+db/grok_signal.json
+ai_core/**/__pycache__/
