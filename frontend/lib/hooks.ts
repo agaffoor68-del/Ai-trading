@@ -559,3 +559,91 @@ export function useStrategies() {
     mutate,
   };
 }
+
+// ------------------------------------------------------------- brain news feed
+/** One row of GET /api/v1/brain/news (no id/raw_excerpt is exposed). */
+export interface BrainNewsItem {
+  headline: string;
+  source: string;
+  url: string;
+  region: string;
+  published_at: string | null;
+  instruments: string[];
+  sectors: string[];
+  sentiment: string;
+  sentiment_score: number;
+  impact: string;
+  reliability: string;
+  confirmation: string;
+  impact_duration: string | null;
+  summary: string | null;
+}
+
+export interface BrainNewsResponse {
+  items: BrainNewsItem[];
+  count: number;
+}
+
+/** Stored news rows, newest first; polls every 3 minutes. */
+export function useBrainNews(limit = 30) {
+  const key = `/api/v1/brain/news?limit=${limit}&hours=168`;
+  const { data, error, isLoading, mutate } = useSWR<BrainNewsResponse>(
+    key,
+    createFetcher<BrainNewsResponse>(key),
+    {
+      refreshInterval: 180_000,
+      revalidateOnFocus: true,
+      revalidateOnReconnect: true,
+      dedupingInterval: 60_000,
+      keepPreviousData: true,
+    },
+  );
+  return {
+    items: data && Array.isArray(data.items) ? data.items : [],
+    count: data?.count ?? 0,
+    isLoading,
+    isError: !!error,
+    error: (error as any)?.message,
+    mutate,
+  };
+}
+
+export interface PipelineNewsSentiment {
+  headlines: string[];
+  sentiment_score: number;
+  label: string;
+  reason: string;
+  block_long: boolean;
+}
+
+export interface LastPipelineResult {
+  decision_id?: string;
+  symbol?: string;
+  action?: string;
+  final_direction?: string;
+  created_at?: string;
+  news?: PipelineNewsSentiment | null;
+  stages?: Array<{ stage: string; status: string; detail?: Record<string, unknown> }>;
+}
+
+/** Stage 1 sentiment from the last pipeline run, with the headlines it read. */
+export function usePipelineNewsSentiment() {
+  const key = "/api/v1/brain/pipeline/last";
+  const { data, error, isLoading, mutate } = useSWR<{ result: LastPipelineResult | null }>(
+    key,
+    createFetcher<{ result: LastPipelineResult | null }>(key),
+    {
+      refreshInterval: 60_000,
+      revalidateOnFocus: true,
+      dedupingInterval: 30_000,
+      keepPreviousData: true,
+    },
+  );
+  return {
+    sentiment: data?.result?.news ?? null,
+    runAt: data?.result?.created_at ?? null,
+    isLoading,
+    isError: !!error,
+    mutate,
+  };
+}
